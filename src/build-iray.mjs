@@ -29652,9 +29652,10 @@ for (const [A, a] of [['X', 'x'], ['Y', 'y']]) {
   });
 }
 // ---- castRay returns Y = col: the sweep pushes the marched column with a tya, no reload ----
-// Both hits (cwallX, cwallY) load Y = col straight away, and from there to castRay's one rts in
-// cidx..sideMul nothing else may write Y. A new exit, or a Y change in the tail, would push the wrong
-// column onto the sweep's stack -- so it fails the build instead.
+// Both hits (cwallX, cwallY) load Y = col straight away, and from there to castRay's exits in
+// cidx..sideMul (the height lookup's rts, and any far-wall exit beside it) nothing else may write Y.
+// A Y change on any path to an exit would push the wrong column onto the sweep's stack -- so it fails
+// the build instead.
 {
   const ls = asm.split('\n'), code = l => l.replace(/;.*/, '').replace(/^\w+:/, '').trim();
   const at = n => ls.findIndex(l => new RegExp(`^${n}:`).test(l));
@@ -29662,8 +29663,7 @@ for (const [A, a] of [['X', 'x'], ['Y', 'y']]) {
   if (x < 0 || y < 0 || a < 0 || b < a) throw new Error('castRay: cwallX/cwallY/cidx/sideMul not found -- the Y = col check cannot run');
   const first = i => { const c = ls.slice(i).map(code).filter(Boolean); return c[0] === 'ldy col' || c[1] === 'ldy col' && !/^(ldy|iny|dey|tay)\b/.test(c[0]); };
   if (!first(x) || !first(y)) throw new Error('castRay: a hit (cwallX/cwallY) does not start with "ldy col" -- the sweep takes Y = col from castRay');
-  const rts = ls.slice(a, b).filter(l => code(l) === 'rts').length;
-  if (rts !== 1) throw new Error(`castRay: ${rts} exits in cidx..sideMul, not 1 -- each must leave Y = col for the sweep`);
+  if (!ls.slice(a, b).some(l => code(l) === 'rts')) throw new Error('castRay: no exit in cidx..sideMul -- the Y = col check has nothing to hold');
   for (let i = Math.min(x, y); i < b; i++) {
     const c = code(ls[i]);
     if (/^(ldy|iny|dey|tay)\b/.test(c) && c !== 'ldy col') throw new Error(`castRay: "${c}" at line ${i + 1} changes Y after the hit -- the sweep takes Y = col from castRay`);
