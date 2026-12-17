@@ -11630,10 +11630,10 @@ obP     = $8540
 obC     = $8548                  ; per-sprite state, flushed to the VIC in the border
 ofx     = $8564
 ofy     = $8565
-kxc     = $8566
-kxs     = $8567
-kyc     = $8568
-kys     = $8569                  ; (no longer stored: omTrig uses it from A. The byte stays reserved)
+ruc     = $8566                  ; rot: u*c, u*s and v*c (the fourth product, v*s, never leaves A)
+rus     = $8567
+rvc     = $8568
+                                 ; $8569: free (was kys)
 kfL     = $856a
 kfH     = $856b
 krL     = $856c
@@ -13182,9 +13182,8 @@ rgItC:  jmp rgIter
 
 ; ---- mul8: X * Y -> A (high byte) : plo (low byte), 8x8 -> 16 unsigned, exact ----
 ; Keeps Y; clobbers X. X is the SHARED operand: mul8 patches it into three operands below, so
-; mul8_samex multiplies a new Y by the X of the last mul8 for 12 cycles less. No caller uses it
-; at present: the pairs that multiplied both bytes of a 16-bit value by one byte became sideMul
-; and sideMul24 (2026-12-10). The entry is a label on the fall-through and costs nothing.
+; mul8_samex multiplies a new Y by the X of the last mul8 for 12 cycles less: rot's pairs, one offset
+; by c and by s. The entry is a label on the fall-through and costs nothing.
 ; Quarter squares, f(n) = n*n/4: with a the shared operand and b the one in Y, a*b = f(a+b) -
 ; f(|b-a|). Both sums are read with Y = b from an operand whose low byte is patched to a,
 ; "lda f0LoT,y" and "lda f0HiT,y", so a sum past 255 runs on into f1LoT/f1HiT (the tables'
@@ -17071,17 +17070,6 @@ odbLp:  lda odb,x
         cpx #$06
         bne odbLp
         ` : ''}rts
-
-; qTrig: 9-bit angle in carry (hi bit) and A -> |cos| of it, from the 256-byte quarter circle.
-; |cos| mirrors about a quarter turn, so 256..511 reads back down the same table.
-; input in Carry:A; output in A. Clobbers X, preserves Y.
-qTrig:  bcc qtLo
-        eor #$ff
-        adc #0   ; carry is set so adds 1
-        beq qtZ  ; a == 256 exactly -> cos is 0, and 256 is off the end
-qtLo:   tax
-        lda qcosT,x
-qtZ:    rts
 
 ; ---- osFlush: hand the frame's sprite state to the VIC, in the border ----
 ; Everything above only fills buffers. Writing $d000/$d001, a sprite pointer or a colour while
@@ -21874,8 +21862,9 @@ slFT:   !byte ${[...Array(ANGSLIDE)].map((_, i) => hx(Math.round((i + 1) * 256 /
 slDXT:  !byte 0,1,$ff,0,0,1,$ff,1,$ff
 slDYT:  !byte 0,0,0,1,$ff,1,1,$ff,$ff
 amDir:  !byte 0                 ; angPick: anPath's direction index
-csS:    !byte 0                 ; osinS eor ocosS, this frame's (omTrig): oFracN's X between cos and sin
-slDir:  !byte 0
+csS:    !byte 0                 ; bit 7: the angle is in an odd quarter turn (pa's bit 6), this frame's (omTrig)
+rqc:    !byte 0                 ; cos and sin of the angle within its quarter turn, both >= 0: rot's c and s
+rqs:    !byte 0
 slNgT:  !byte 0,0,1,0,1         ; west and north run the offset backwards (the sentries' stcS reads it too)
 slO:    !byte 0
 slF:    !byte 0                 ; this projection's own forward and right terms, kept to take back
@@ -22017,13 +22006,14 @@ ${HAS_CORNER ? `opsH:   cpx lvlCorT             ; ...except the CORNER exit: a n
         plp
         rts
 ; slOn: the offset o from orbXCT/orbYCT is angSlFT as a SIGNED byte -- +f before the halfway
-; switch, f-256 (from the new cell) after it -- turned round for a lunge west or north. Along x
-; it adds o*cos to forward and takes o*sin from right; along y, o*sin and o*cos, the same shape
-; as omTrig's kf = kxc + kys and kr = kyc - kxs.
-slOn:   lda kfL                 ; ---- keep the player's terms, add x and y parts in place ----
+; switch, f-256 (from the new cell) after it -- turned round for a lunge west or north. It is the
+; offset (ofx, ofy) = o along the lunge's axis (both, for a diagonal), and rot turns it by the
+; player's angle into forward and right exactly as omTrig does the player's own fraction: the
+; lunge's terms alone, then the player's, kept in slF.., added back in.
+slOn:   lda kfL                 ; ---- keep the player's terms ----
         sta slF                 ; slOff puts these back exactly: nothing between the two writes kf/kr
-        lda kfH                 ;   (omTrig sets them once a frame; orbProj only reads them), and a
-        sta slFH                ;   diagonal's two parts together can pass the 8 bits a total would get
+        lda kfH                 ;   (omTrig sets them once a frame; orbProj only reads them)
+        sta slFH
         lda krL
         sta slR
         lda krH
@@ -22032,82 +22022,59 @@ slOn:   lda kfL                 ; ---- keep the player's terms, add x and y part
         and #$7f
 ${HAS_BIG ? `        cmp #${hx(BOLT_DIR)}               ; the BALL LIGHTNING: any angle, its own x and y offsets
         beq snBolt
-` : ''}        sta slDir
-        tay                     ; Y = the direction until snX (2026-12-11: snC and snNeg were jsrs,
-        lda angSlFT,x           ;   and slDir was reloaded for each axis -- ~32 cycles a glide)
-        cmp #$80                ; snC, inline: -128 is outside oFrac's range, so it becomes -127
+` : ''}        tay                     ; Y = the direction, 1..4 as before, 5..8 the diagonals -- slDXT/slDYT are in that order
+        lda angSlFT,x
+        cmp #$80                ; snC, inline: -128 is outside rot's range, so it becomes -127
         bne snCo1
         lda #$81
 snCo1:  sta slO                 ; A = the offset o
+        ldx #$00                ; an axis the lunge is not along stays 0
+        stx ofx
+        stx ofy
         ldx slDXT,y             ; along x? A diagonal (5..8) is along both
-        beq snNoX
-        cpx #$80                ; snNeg, inline: a step backwards ($ff) negates the offset
-        bcc snXp
-        eor #$ff
-        adc #$00                ; C set from the cpx: + 1
-snXp:   jsr snX
-        ldy slDir
+        beq slNx
+        bpl slPx
+        eor #$ff                ; a step backwards: -o
+        clc
+        adc #$01
+slPx:   sta ofx
         lda slO
-snNoX:  ldx slDYT,y             ; (A = the offset on both paths in)
-        beq snDone
-        cpx #$80
-        bcc snY
-        eor #$ff
-        adc #$00                ; C set from the cpx: + 1
-snY:    ldy osin                ; along y: forward += o*sin, right += o*cos
-        ldx osinS
-        jsr oFrac
-        jsr kfAdd               ; (kfAdd calls no multiply: oFracN's operand is still o)
-        ldy ocos
-        ldx csS
-        jsr oFracN
-        jmp krAdd
-snX:    ldy ocos                ; along x: forward += o*cos, right -= o*sin
-        ldx ocosS
-        jsr oFrac
-        jsr kfAdd
-        ldy osin
-        ldx csS
-        jsr oFracN
+slNx:   ldx slDYT,y
+        beq slRot
+        bpl slPy
         eor #$ff
         clc
         adc #$01
-        jmp krAdd
+slPy:   sta ofy
+slRot:  jsr rot
+        clc                     ; kf, kr = the lunge's terms; add the player's
+        lda kfL
+        adc slF
+        sta kfL
+        lda kfH
+        adc slFH
+        sta kfH
+        clc
+        lda krL
+        adc slR
+        sta krL
+        lda krH
+        adc slRH
+        sta krH
+        rts
 ${HAS_BIG ? `snBolt: lda bsXF                ; (bgStep keeps them: signed 256ths of a cell from its cell's centre)
         jsr snC
-        jsr snX
+        sta ofx
         lda bsYF
         jsr snC
-        jmp snY
-` : ''}; snC: -128 is outside oFrac's range, so it becomes -127 (1/256 of a cell does not show)
+        sta ofy
+        jmp slRot
+; snC: -128 is outside rot's range, so it becomes -127 (1/256 of a cell does not show)
 snC:    cmp #$80
         bne snCo
         lda #$81
 snCo:   rts
-snDone: rts
-; kfAdd / krAdd: add A, a signed byte, into kf / kr
-kfAdd:  ldx #$00
-        cmp #$80
-        bcc kfA1
-        dex
-kfA1:   clc
-        adc kfL
-        sta kfL
-        txa
-        adc kfH
-        sta kfH
-        rts
-krAdd:  ldx #$00
-        cmp #$80
-        bcc krA1
-        dex
-krA1:   clc
-        adc krL
-        sta krL
-        txa
-        adc krH
-        sta krH
-        rts
+` : ''}
 ` : ''}
 
 ${HAS_SILVER ? (() => {
@@ -24178,47 +24145,8 @@ mcLoT:  !fill ${MULN}, 0             ; i * |cos|, this frame
 mcHiT:  !fill ${MULN}, 0
 msLoT:  !fill ${MULN}, 0             ; i * |sin|
 msHiT:  !fill ${MULN}, 0
-omCs:   !byte $ff,$ff           ; the |cos|,|sin| the tables were built for
 
-; oFrac: (signed A * unsigned Y) >> 8, negated if X is $ff. A is 0.5 minus the player's
-; fractional position (or a glide's offset), so the result is the shared fractional term of one
-; product -- and it always fits a signed byte, since |A| <= 128 and Y <= 255.
-; THE OFFSET IS mul8's SHARED OPERAND (2026-12-11): |A| goes in X, which mul8 patches into its
-; operands, so oFracN can multiply the SAME offset by a second trig through mul8_samex, 12 cycles
-; less, with no offset to reload. Every caller multiplies one offset by cos and by sin, in pairs.
-; (Until 2026-12-11 the trig was mul8's X and the offset its Y: each call paid for both.)
-; Nothing between an oFrac and its oFracN may call mul8 -- kfAdd does not, and nothing in the IRQ
-; multiplies.
-oFrac:  cmp #$80                ; (the caller's ldx/ldy set the flags, not A)
-        bcc ofP
-        eor #$ff                ; a negative offset: its magnitude...
-        adc #$00                ;   (C set by the cmp: + 1; -128 -> 128)
-        sta tmp
-        txa                     ; ...and the sign we were handed flipped
-        eor #$ff
-        tax
-        lda tmp
-ofP:    stx tmp2                ; the product's sign
-        tax                     ; |A|: mul8's shared operand, and oFracN's
-        jsr mul8                ; X * Y: A = the high byte
-        bit tmp2
-        bpl ofD
-        eor #$ff                ; negate
-        clc
-        adc #$01
-ofD:    rts
-; oFracN: the offset of the last oFrac by a new trig, unsigned in Y. X = how the sign changes from
-; the last trig to this one ($ff: it flips -- csS between cos and sin).
-oFracN: txa
-        eor tmp2
-        sta tmp2                ; the product's sign
-        jsr mul8_samex          ; Y * the offset mul8 still holds
-        bit tmp2
-        bpl ofD
-        eor #$ff
-        clc
-        adc #$01
-        rts
+
 
 ; (oabs is in line at its one call site: orbProj, after rgtL/rgtH)
 ` : ''}
@@ -29034,46 +28962,43 @@ mrEid:  !byte 0
 ; exactly once a frame, and the main code block below ORB_SMALL ran out of room when the two-level
 ; build met VSPLIT and ENTFOV. A jsr/rts here is 12 cycles against ~800 of arithmetic.
 omTrig:
-        ; |cos| and |sin| at quarter-unit resolution, folded out of one quarter circle.
-        ; cos: a = paq mod 512.  sin: |sin(x)| = |cos(x + quarter turn)|, so a = (paq+256) mod 512.
-        lda paqH
-        lsr          ; hi bit of argument in carry
-        lda paqL
-        jsr qTrig
-        sta ocos
-        tay                     ; Y = |cos|
-        lda paqH
-        eor #1       ; sin reads cos at a+256: the hi bit is the NEGATION of paqH bit 0
-        lsr
-        lda paqL
-        jsr qTrig
-        sta osin
+        ; The angle is a count of quarter turns (paqH, 0..3) plus theta within the quarter (paqL, 0..255),
+        ; so c = cos(theta) and s = sin(theta) are both >= 0: c from the quarter circle, s from the same table
+        ; read backwards (256 - theta; theta = 0 is s = 0, off the end of the table). |cos| and |sin| of the
+        ; whole angle are c and s, swapped in the odd quarters.
+        !byte $af,<paqL,>paqL   ; lax paqL: A = X = theta (absolute, so it does not matter where compaction puts paqL)
+        ldy qcosT,x             ; Y = c, |cos| for the even quarters
+        sty rqc
+        eor #$ff
+        sec
+        adc #$00                ; 256 - theta, and A = 0 for theta = 0: that IS s
+        beq omS0
+        tax
+        lda qcosT,x
+omS0:   sta rqs
         tax                     ; X = |sin|
-        cmp omCs+1             ; a new |cos| or |sin|: orbProj's table of multiples starts over
-        bne omMcR               ;   (oTmC grows it as entities ask)
-        cpy omCs
+        ; The signs, as bit 7 of a byte (every user reads only that: oTmN's bpl, the eors of two of them):
+        ; sin(a) < 0 exactly when bit 7 of pa is set, cos(a) < 0 when bit 7 of pa+64 is, and the quarter is
+        ; odd when pa's bit 6 is -- csS, with the swap's flag in bit 7. cos's sign is the other two's eor.
+        ; No sign tables, and nothing to build: pa is the table.
+        lda pa
+        sta osinS
+        asl
+        sta csS
+        eor osinS
+        sta ocosS
+        bit csS
+        bpl omEv
+        ldy rqs                 ; odd quarter: |cos| is s and |sin| is c
+        ldx rqc
+omEv:   cpx osin              ; a new |cos| or |sin|: orbProj's table of multiples starts over
+        bne omMcR               ;   (oTmC grows it as entities ask). ocos and osin still hold the
+        cpy ocos                ;   last call's -- nothing else writes them, and they are what the tables were built from
         beq omMcD
-omMcR:  sty omCs
-        stx omCs+1
+omMcR:  sty ocos
+        stx osin
         lda #$01
         sta mcN
-omMcD:  lda pa                  ; sin(a) < 0 exactly when bit 7 of a is set, and cos(a) < 0
-        asl                     ; when bit 7 of a+64 is -- no sign tables needed
-        lda #0                  ; carry = bit 7: $ff when set
-        adc #$ff                ;   (0 + $ff + C is $00 when C is set, so flip it)
-        eor #$ff
-        sta osinS
-oss:    lda #$00
-        sta ocosS
-        lda pa
-        clc
-        adc #$40
-        bpl ocs
-        lda #$ff
-        sta ocosS
-ocs:    lda osinS               ; the sign change from cos to sin (and back): oFracN's X, for the
-        eor ocosS               ;   second product of a pair (here and in slOn's snX/snY)
-        sta csS
         ; ---- the half of every product that all orbs share ----
         ; dx = (orbCell - playerCell) + (0.5 - playerFraction). The right-hand term is the same
         ; for every orb, so (that * cos) and (that * sin) are frame constants. Folding them into
@@ -29083,72 +29008,113 @@ ocs:    lda osinS               ; the sign change from cos to sin (and back): oF
         ; happens for exactly one value, a fraction of zero, which is the player sitting
         ; precisely on a cell boundary: the orbs lurch for a single frame while crossing and
         ; snap back once past. Clamp to +127; the 1/256 of a cell it costs is invisible.
-        sec
+        ; The clamp is the borrow: px = 0 clears the carry (cmp #1), so $80 - 0 - 1 is $7f.
+omMcD:  lda px
+        cmp #$01
         lda #$80
         sbc px
-        cmp #$80
-        bne ofxOk
-        lda #$7f
-ofxOk:  sta ofx
-        sec
+        sta ofx
+        lda py
+        cmp #$01
         lda #$80
         sbc py
+        sta ofy
+        ; (falls into rot)
+; ---- rot: the offset (ofx, ofy) turned by the player's angle into kf, the forward term, and kr, the right ----
+; Two signed bytes, never -128 (omTrig clamps, slOn's snC), in 256ths of a cell. What it computes is
+;   forward = ofx*cos + ofy*sin,   right = ofy*cos - ofx*sin
+; with every product (|offset| * |trig|) >> 8 and the sign put back -- rounded toward zero. Both are
+; 16-bit: the sum of two terms of 7 bits and a sign.
+; THE QUARTER TURN DOES THE SIGNS. Turn the offset back by the whole quarter turns, which is a swap and
+; negations, exact in integers: (u, v) = (ofx, ofy) in the even quarters, (ofy, ofx) in the odd, u
+; negated when sin(a) < 0 and v when cos(a) < 0 (the bits of osinS and ocosS). Then, with c and s of
+; theta (rqc, rqs: never negative),
+;   forward = u*c + v*s,   right = v*c - u*s
+; and only u's and v's two signs matter, where four products' signs and the signs of cos and sin were
+; sorted out one at a time before. The products are magnitudes from mul8 (the offset its shared X, c and
+; s its Y), signed after. Clobbers A, X, Y, tmp, tmp2; kf and kr are SET.
+rot:    lda ofx
+        ldy ofy
+        bit csS
+        bpl roEv
+        lda ofy                 ; odd quarter: u comes from y, v from x
+        ldy ofx
+roEv:   sty tmp2                ; v, before its turn
+        tax                     ; (the flags are u's)
+        bne roUn
+        sta ruc                 ; no u -- a lunge along one axis is that: its half is two multiplies saved
+        sta rus
+        beq roVs
+roUn:   eor osinS               ; bit 7: u's sign
+        sta tmp
+        txa
         cmp #$80
-        bne ofyOk
-        lda #$7f
-ofyOk:  sta ofy
-        lda ofx
-        ldy ocos
-        ldx ocosS
-        jsr oFrac
-        sta kxc
-        ldy osin                ; the same offset, ofx, by sin
-        ldx csS
-        jsr oFracN
-        sta kxs
-        lda ofy
-        ldy ocos
-        ldx ocosS
-        jsr oFrac
-        sta kyc
-        ldy osin                ; ofy by sin
-        ldx csS
-        jsr oFracN              ; A = kys, used straight from here (it is never stored)
-        ; forward picks up kxc + kys, right picks up kyc - kxs. Both are sums of SIGNED
-        ; bytes and both need a real 16-bit add: the high byte is the two sign extensions and
-        ; the low bytes' carry. Sign-extending and then discarding the
-        ; carry -- which is what this did -- is wrong by 256 whenever the low bytes carry,
-        ; and since these terms come from the player's sub-cell position the error moves as
-        ; you walk. It reads as the orbs drifting off the map.
-        ; The high byte is gathered in X, -1 for each negative operand and the carry or borrow
-        ; on top (2026-12-11: it was each sign through a jsr kSgn into tmp/tmp2, then a second
-        ; adc/sbc -- ~65 cycles a frame more).
-        ldx #$00                ; ---- kf = kxc + kys ----
-        cmp #$80                ; (oFrac's last op does not set the flags from A)
-        bcc kfS1
-        dex                     ; kys < 0
-kfS1:   clc
-        adc kxc
-        bcc kfS2
-        inx                     ; the low bytes carried
-kfS2:   sta kfL
-        lda kxc
-        bpl kfS3
-        dex                     ; kxc < 0
-kfS3:   stx kfH
-        ldx #$00                ; ---- kr = kyc - kxs ----
-        lda kyc
-        bpl krS1
-        dex                     ; kyc < 0
-krS1:   sec
-        sbc kxs
-        bcs krS2
-        dex                     ; the low bytes borrowed
-krS2:   sta krL
-        lda kxs
-        bpl krS3
-        inx                     ; kxs < 0: taking it away adds one to the high byte
-krS3:   stx krH
+        bcc roU
+        eor #$ff
+        adc #$00                ; |u| (C set by the cmp: + 1)
+roU:    tax
+        ldy rqc
+        jsr mul8
+        bit tmp
+        bpl roU1
+        eor #$ff
+        clc
+        adc #$01
+roU1:   sta ruc                 ; u*c
+        ldy rqs
+        jsr mul8_samex          ; the same |u|
+        bit tmp
+        bpl roU2
+        eor #$ff
+        clc
+        adc #$01
+roU2:   sta rus                 ; u*s
+roVs:   lda tmp2
+        bne roVn
+        sta rvc                 ; no v: v*c and v*s are 0 (A is v*s, as roV2 wants it)
+        beq roV2
+roVn:   eor ocosS               ; bit 7: v's sign
+        sta tmp
+        lda tmp2
+        cmp #$80
+        bcc roV
+        eor #$ff
+        adc #$00                ; |v|
+roV:    tax
+        ldy rqc
+        jsr mul8
+        bit tmp
+        bpl roV1
+        eor #$ff
+        clc
+        adc #$01
+roV1:   sta rvc                 ; v*c
+        ldy rqs
+        jsr mul8_samex
+        bit tmp
+        bpl roV2
+        eor #$ff
+        clc
+        adc #$01
+roV2:   ldx #$00                ; A = v*s. forward = u*c + v*s, a 16-bit sum of two signed bytes:
+        clc                     ;   the high byte is the sign of the low one, unless the add
+        adc ruc                 ;   overflowed, when it is the opposite
+        sta kfL
+        bvc roF1
+        eor #$80
+roF1:   bpl roF2
+        dex
+roF2:   stx kfH
+        lda rvc                 ; right = v*c - u*s, the same way
+        ldx #$00
+        sec
+        sbc rus
+        sta krL
+        bvc roR1
+        eor #$80
+roR1:   bpl roR2
+        dex
+roR2:   stx krH
         rts
 
 ; Both pointers first, then one load of sdCode for both stores (it was a jsr to itself for the
@@ -31292,6 +31258,7 @@ try {
     if (a !== undefined && (L.cwB !== a + 40 || L.cbA !== a + 80 || L.cbB !== a + 120 || (a & 255) + 160 > 256))
       throw new Error(`cwA/cwB/cbA/cbB must be 160 contiguous bytes within one page (fallInv, rfCbS): cwA $${a.toString(16)}, ` +
         `cwB $${(L.cwB ?? 0).toString(16)}, cbA $${(L.cbA ?? 0).toString(16)}, cbB $${(L.cbB ?? 0).toString(16)}`); }
+
   // mkRuns patches the low bytes of two operands on mapT (mapT-256 and mapT): mapT must start a page.
   { const L = r.labels;
     if (L.mapT !== undefined && (L.mapT & 255))
