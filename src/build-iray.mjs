@@ -11367,8 +11367,6 @@ cnEnd   = $ae                    ;   entity passed, and which bit of the LOS row
 cnAny   = $af                    ;   is. All four die with the gate; none outlives a frame.
 
 ocos    = $8500
-ocosS   = $8501
-osinS   = $8503
 fwdL    = $8504
 fwdH    = $8505
 rgtL    = $8506
@@ -21865,9 +21863,6 @@ slFT:   !byte ${[...Array(ANGSLIDE)].map((_, i) => hx(Math.round((i + 1) * 256 /
 slDXT:  !byte 0,1,$ff,0,0,1,$ff,1,$ff
 slDYT:  !byte 0,0,0,1,$ff,1,1,$ff,$ff
 amDir:  !byte 0                 ; angPick: anPath's direction index
-csS:    !byte 0                 ; bit 7: the angle is in an odd quarter turn (pa's bit 6), this frame's (omTrig)
-rqc:    !byte 0                 ; cos and sin of the angle within its quarter turn, both >= 0: rot's c and s
-rqs:    !byte 0
 slNgT:  !byte 0,0,1,0,1         ; west and north run the offset backwards (the sentries' stcS reads it too)
 slO:    !byte 0
 slF:    !byte 0                 ; this projection's own forward and right terms, kept to take back
@@ -28917,49 +28912,46 @@ omTrig:
         cpy omLa
         beq omMcD
 omNew:  sta omLq
-        ldy qcosT,x             ; Y = c, |cos| for the even quarters
-        sty rqc
+        bit pa                  ; V = pa's bit 6: an odd quarter turn, where |cos| is s and |sin| is c
+        bvs omOd
+        ldy qcosT,x             ; Y = |cos| = c
         eor #$ff
         tax
         lda qcosT+1,x           ; 256 - theta (the byte behind the table is 0: theta = 0 is s = 0)
-        sta rqs
-        tax                     ; X = |sin|
-        ; The signs, as bit 7 of a byte (every user reads only that: oTmN's bpl, the eors of two of them):
-        ; sin(a) < 0 exactly when bit 7 of pa is set, cos(a) < 0 when bit 7 of pa+64 is, and the quarter is
-        ; odd when pa's bit 6 is -- csS, with the swap's flag in bit 7. cos's sign is the other two's eor.
-        ; No sign tables, and nothing to build: pa is the table.
+        tax                     ; X = |sin| = s
+        bvc omSg                ; (always: nothing above touched V)
+omOd:   tay                     ; Y = theta
+        eor #$ff
+        tax
+        lda qcosT+1,x           ; A = s
+        ldx qcosT,y             ; X = |sin| = c
+        tay                     ; Y = |cos| = s
         ; The signs as $ff or 0, for the patches: sin(a) < 0 exactly when pa's bit 7 is set, and cos(a) < 0 when
-        ; bit 7 of pa xor pa<<1 is (pa + 64's bit 7). csS keeps pa<<1: its bit 7 is the odd quarter's flag.
-        lda pa
+        ; bit 7 of pa xor pa<<1 is (pa + 64's bit 7). No sign tables, and nothing to build: pa is the table.
+omSg:   lda pa
         sta omLa                ; (the angle check above stores this)
         asl                     ; C = pa's bit 7
-        sta csS
         lda #$ff
         adc #$00
         eor #$ff                ; $ff if C, else 0
-        sta osinS
         sta mqsE1+1
         sta mqsE2+1
         and #$20
         eor #$38                ; $38 sec for a positive sign, $18 clc for a negative one
         sta mqsR
-        lda csS
+        lda pa
+        asl
         eor pa
         asl                     ; C = cos(a) < 0
         lda #$ff
         adc #$00
         eor #$ff
-        sta ocosS
         sta mqcE1+1
         sta mqcE2+1
         and #$20
         eor #$38                ; $38 sec for a positive sign, $18 clc for a negative one
         sta mqcR
-        bit csS
-        bpl omEv
-        ldy rqs                 ; odd quarter: |cos| is s and |sin| is c
-        ldx rqc
-omEv:   sty mqcS+1              ; Y = |cos|, X = |sin|: into mulC's and mulS's operands (see mulC)
+        sty mqcS+1              ; Y = |cos|, X = |sin|: into mulC's and mulS's operands (see mulC)
         sty mqcA+1
         sty mqcB+1
         sty mqcF+1
@@ -28993,77 +28985,43 @@ omMcD:  lda px
 ;   forward = ofx*cos + ofy*sin,   right = ofy*cos - ofx*sin
 ; with every product (|offset| * |trig|) >> 8 and the sign put back -- rounded toward zero. Both are
 ; 16-bit: the sum of two terms of 7 bits and a sign.
-; THE QUARTER TURN DOES THE SIGNS. Turn the offset back by the whole quarter turns, which is a swap and
-; negations, exact in integers: (u, v) = (ofx, ofy) in the even quarters, (ofy, ofx) in the odd, u
-; negated when sin(a) < 0 and v when cos(a) < 0 (the bits of osinS and ocosS). Then, with c and s of
-; theta (rqc, rqs: never negative),
-;   forward = u*c + v*s,   right = v*c - u*s
-; and only u's and v's two signs matter, where four products' signs and the signs of cos and sin were
-; sorted out one at a time before. The products are magnitudes from mul8 (the offset its shared X, c and
-; s its Y), signed after. Clobbers A, X, Y, tmp, tmp2; kf and kr are SET.
-rot:    lda ofx
-        ldy ofy
-        bit csS
-        bpl roEv
-        lda ofy                 ; odd quarter: u comes from y, v from x
-        ldy ofx
-roEv:   sty tmp2                ; v, before its turn
-        tax                     ; (the flags are u's)
-        bne roUn
-        sta ruc                 ; no u -- a lunge along one axis is that: its half is two multiplies saved
+; The four products are mulC and mulS, which take the offset as a signed byte and carry the trig's sign in their patched
+; operands (see mulC): the exact product comes back in A:plo, and A is its floor. The old products were magnitudes with the
+; sign put back, which rounds toward ZERO, and the two differ only for a negative product with a low byte: it gains one
+; (bpl / ldx plo / cpx #1 / adc #0 below). That keeps kf and kr bit for bit what they were. Clobbers A, X, Y, plo; kf and
+; kr are SET.
+rot:    lda #$00                ; forward = ofx*cos + ofy*sin, right = ofy*cos - ofx*sin: mulC and mulS take the offsets as they are,
+        sta ruc                 ;   so there is no quarter turn, no abs and no negate. A zero offset is two multiplies saved
         sta rus
-        beq roVs
-roUn:   eor osinS               ; bit 7: u's sign
-        sta tmp
-        txa
-        cmp #$80
-        bcc roU
-        eor #$ff
-        adc #$00                ; |u| (C set by the cmp: + 1)
-roU:    tax
-        ldy rqc
-        jsr mul8
-        bit tmp
-        bpl roU1
-        eor #$ff
-        clc
-        adc #$01
-roU1:   sta ruc                 ; u*c
-        ldy rqs
-        jsr mul8_samex          ; the same |u|
-        bit tmp
-        bpl roU2
-        eor #$ff
-        clc
-        adc #$01
-roU2:   sta rus                 ; u*s
-roVs:   lda tmp2
-        bne roVn
-        sta rvc                 ; no v: v*c and v*s are 0 (A is v*s, as roV2 wants it)
-        beq roV2
-roVn:   eor ocosS               ; bit 7: v's sign
-        sta tmp
-        lda tmp2
-        cmp #$80
-        bcc roV
-        eor #$ff
-        adc #$00                ; |v|
-roV:    tax
-        ldy rqc
-        jsr mul8
-        bit tmp
-        bpl roV1
-        eor #$ff
-        clc
-        adc #$01
-roV1:   sta rvc                 ; v*c
-        ldy rqs
-        jsr mul8_samex
-        bit tmp
+        ldy ofx
+        beq roX0
+        jsr mulC                ; ofx*cos
+        bpl roA
+        ldx plo                 ; rounded toward zero, as the sign-magnitude products were: a negative product with a low byte gains one
+        cpx #$01
+        adc #$00                ; (C = the low byte is not 0)
+roA:    sta ruc
+        jsr mulS                ; ofx*sin (Y is kept)
+        bpl roB
+        ldx plo                 ; rounded toward zero, as the sign-magnitude products were: a negative product with a low byte gains one
+        cpx #$01
+        adc #$00                ; (C = the low byte is not 0)
+roB:    sta rus
+roX0:   lda #$00
+        sta rvc
+        ldy ofy
+        beq roV2                ; no ofy: ofy*cos and ofy*sin are 0 (A is ofy*sin, as roV2 wants it)
+        jsr mulC                ; ofy*cos
+        bpl roC
+        ldx plo                 ; rounded toward zero, as the sign-magnitude products were: a negative product with a low byte gains one
+        cpx #$01
+        adc #$00                ; (C = the low byte is not 0)
+roC:    sta rvc
+        jsr mulS                ; A = ofy*sin
         bpl roV2
-        eor #$ff
-        clc
-        adc #$01
+        ldx plo                 ; rounded toward zero, as the sign-magnitude products were: a negative product with a low byte gains one
+        cpx #$01
+        adc #$00                ; (C = the low byte is not 0)
 roV2:   ldx #$00                ; A = v*s. forward = u*c + v*s, a 16-bit sum of two signed bytes:
         clc                     ;   the high byte is the sign of the low one, unless the add
         adc ruc                 ;   overflowed, when it is the opposite
