@@ -11028,6 +11028,9 @@ mlo     = $46
 mhi     = $47
 s1      = $48
 s2      = $49
+mrCnt   = s1                    ; mkRuns: the row or column count, and the column or row (s1/s2 are mul scratch,
+mrX     = s2                    ;   dead whenever mkRuns is called)
+mrY     = s2
 frameCnt = $4a
 ${HUD ? `lastFrame = $4c                 ; HUD=1 only: the fps readout's window and digits. In any other
 renderCnt = $4e                 ;   build these ten bytes are free zero page for compaction to
@@ -27398,7 +27401,7 @@ runNT: !byte ${[...runN, ...Array(256 - MAPN).fill(0)].join(',')}
         * = ${hx16(RELOC + 0x700)}
 runST: !byte ${[...runS, ...Array(256 - MAPN).fill(0)].join(',')}
         * = ${hx16(RELOC + 0x800)}
-${LD('mapT', chunk(LVLT('mapT'), 16).trim(), ':   ')}   ; padded to the page with WALL: mkRuns reads c-1 at cell 0 and c+1 at the last cell
+${LD('mapT', chunk(LVLT('mapT'), 16).trim(), ':   ')}   ; padded to the page with WALL: mkRuns reads c+1 at the last cell of a short map (the passes skip the border, so a full page needs no more)
         * = ${hx16(RELOC + 0x900)}
 ; rsT and rbT are one formula 7 apart (rbT[c] = rsT[c + 7]; both 0 past the wall's reach), so they
 ; share bytes. rsT keeps the page; rbT, 7 in, crosses it only for a column 249+ pixels tall.
@@ -27448,153 +27451,142 @@ mrZ:    sta runWT,x             ; 0 = "no run here"
         sta runST,x
         inx
         bne mrZ
-        lda #$01
-        sta mrNext              ; id 0 means no run, so ids start at 1
+        inx                     ; X = the next run id, and stays so for both passes: id 0 means no run, so 1
+        sta mrX                 ; A = 0, from the txa above
 
         ; ---- vertical planes: west and east faces, contiguous in y ----
-        lda #$00
-        sta mrX
-mrVx:   lda #$00
-        sta mrWp                ; no run in progress on either face
-        sta mrEp
-        sta mrY                 ; the row, counted: the index wrapping is NOT the end of a column
+        ; The border is solid, so rows 0 and MAPH-1 have no west or east face and the pass skips
+        ; them: it starts at row 1 and counts MAPH-2 rows in zero page (the index wrapping is NOT
+        ; the end of a column). That keeps the neighbour reads c-1 and c+1 inside mapT -- mapT-1,y and
+        ; mapT+1,y, where "dey / lda mapT,y / iny" used to wrap Y round the ends of the page -- and
+        ; X holds the next run id through both passes (stored to mrNext at the end), so a new run is
+        ; sta runPFT,x / inx, inline; mrX, mrY and mrCnt are zero page (s1 and s2, mul scratch, dead
+        ; whenever mkRuns is called). The run in progress on each face is its id in mrWid/mrEid,
+        ; 0 for none: one byte says both "is there a run" and "which".
+mrVx:   ldy lvlDimT+3
+        dey
+        sty mrCnt               ; MAPH-2 rows
+        !byte $0b,$00           ; anc #0: A = 0 and carry clear (the result's bit 7)
+        sta mrWid               ; no run in progress on either face
+        sta mrEid
         lda mrX
-        tay                     ; c = y*MAPW + x, walking y means stepping MAPW
+        adc lvlDimT             ; c = y*MAPW + x, from row 1; walking y means stepping MAPW
+        tay
 mrVy:   lda mapT,y
         beq mrVw
         lda #$00                ; mapT: an open cell is not 0 (a zone mask), and the stores want 0
-        sta mrWp                ; open cell: both runs end here
-        sta mrEp
-        jmp mrVn
-mrVw:   dey                     ; west face? the cell at c-1 must be open
-        lda mapT,y
-        iny                     ; restoring Y CLOBBERS the flags the load just set, so the
-        cmp #$00                ;   compare has to be redone -- without this the branch below
-        beq mrVwn               ;   tested Y and every west run came out wrong
-        lda mrWp
-        bne mrVws
-        lda mrNext              ; a new run: plane = x, face W
-        sta mrWid
-        inc mrNext
-        tax
-        lda mrX                 ; runPFT: the plane, and W's flags are 0
-        sta runPFT,x
-mrVws:  lda mrWid
-        sta runWT,y
-        lda #$01
-        sta mrWp
-        jmp mrVe
-mrVwn:  lda #$00
-        sta mrWp
-mrVe:   iny                     ; east face? the cell at c+1 must be open
-        lda mapT,y
-        dey                     ; same trap as the west face above
-        cmp #$00
-        beq mrVen
-        lda mrEp
-        bne mrVes
-        lda mrNext              ; plane = x+1, face E
+        sta mrWid               ; open cell: both runs end here
         sta mrEid
-        inc mrNext
-        tax
-        lda mrX
-        clc
-        adc #$81                ; the plane x+1, and bit 7: E's sense
+        beq mrVn
+mrVw:   lda mapT-1,y            ; west face? the cell at c-1 must be open
+        beq mrVwn
+        lda mrWid
+        bne mrVws
+        lda mrX                 ; a new run: plane = x, face W (W's flags are 0)
         sta runPFT,x
-mrVes:  lda mrEid
-        sta runET,y
-        lda #$01
-        sta mrEp
-        jmp mrVn
+        txa                     ; its id
+        inx
+        sta mrWid
+mrVws:  sta runWT,y
+mrVe:   lda mapT+1,y            ; east face? the cell at c+1 must be open
+        beq mrVen
+        lda mrEid
+        bne mrVes
+        lda mrX                 ; plane = x+1, face E
+        clc
+        adc #$81                ; bit 7: E's sense
+        sta runPFT,x
+        txa
+        inx
+        sta mrEid
+mrVes:  sta runET,y
+        bne mrVn                ; the id, never 0
+mrVwn:  lda #$00
+        sta mrWid
+        beq mrVe
 mrVen:  lda #$00
-        sta mrEp
+        sta mrEid
 mrVn:   tya                     ; next row, same column
         clc
         adc lvlDimT             ; + MAPW
         tay
-        inc mrY
-        lda mrY
-        cmp lvlDimT+1           ; MAPH
-        bcc mrVy
+        dec mrCnt
+        bne mrVy
         inc mrX
         lda mrX
         cmp lvlDimT             ; MAPW
         bcc mrVx
 
         ; ---- horizontal planes: north and south faces, contiguous in x ----
+        ; Columns 0 and MAPW-1 have no north or south face (solid border), so each row runs from
+        ; x = 1 for MAPW-2 cells. The north and south reads are one stride from the cell, and the
+        ; stride is the live level's, so their operands are patched here, once: mrHnOp is mapT-256
+        ; with its low byte set to 256-MAPW (mapT starts a page), mrHsOp is mapT with it set to MAPW.
+        lda #$00
+        sec
+        sbc lvlDimT
+        sta mrHnOp+1
+        lda lvlDimT
+        sta mrHsOp+1
         lda #$00
         sta mrY
-        tay                     ; c = y*16, walking x means stepping 1
-mrHy:   lda #$00
-        sta mrWp                ; mrWp/mrEp do double duty as the N/S run-in-progress flags
-        sta mrEp
-        ldx #$00
-        stx mrX
+        ldy #$01                ; c = y*MAPW + 1, walking x means stepping 1
+mrHy:   lda lvlDimT
+        sbc #$01                ; carry is clear here (the patch above, and the bcc below): MAPW-2
+        sta mrCnt               ; columns
+        lda #$00
+        sta mrWid               ; mrWid/mrEid do double duty as the N/S run-in-progress ids
+        sta mrEid
 mrHx:   lda mapT,y
         beq mrHn
         lda #$00                ; as at mrVy
-        sta mrWp
-        sta mrEp
-        jmp mrHnx
+        sta mrWid
+        sta mrEid
+        beq mrHnx
 mrHn:   lda mrY                 ; north face: row 0 has none to see, and c-MAPW would leave mapT
         beq mrHnn
-        tya
-        sec
-        sbc lvlDimT             ; c - MAPW
-        tax
-        lda mapT,x
+mrHnOp: lda mapT-256,y          ; the cell at c-MAPW must be open (patched, above)
         beq mrHnn
-        lda mrWp
+        lda mrWid
         bne mrHns
-        lda mrNext              ; plane = y, face N
-        sta mrWid
-        inc mrNext
-        tax
-        lda mrY
-        ora #$40                ; the plane y, and bit 6: across y
+        lda mrY                 ; a new run: plane = y, face N
+        ora #$40                ; bit 6: across y
         sta runPFT,x
-mrHns:  lda mrWid
-        sta runNT,y
-        lda #$01
-        sta mrWp
-        jmp mrHs
+        txa
+        inx
+        sta mrWid
+mrHns:  sta runNT,y
+        bne mrHs
 mrHnn:  lda #$00
-        sta mrWp
+        sta mrWid
 mrHs:   lda mrY                 ; south face: the last row has none, and c+MAPW would leave mapT
         cmp lvlDimT+3           ; MAPH - 1
         beq mrHsn
-        tya
-        clc
-        adc lvlDimT             ; c + MAPW
-        tax
-        lda mapT,x
+mrHsOp: lda mapT,y              ; the cell at c+MAPW must be open (patched, above)
         beq mrHsn
-        lda mrEp
+        lda mrEid
         bne mrHss
-        lda mrNext              ; plane = y+1, face S
-        sta mrEid
-        inc mrNext
-        tax
-        lda mrY
+        lda mrY                 ; plane = y+1, face S
         clc
-        adc #$c1                ; the plane y+1, across y, S's sense
+        adc #$c1                ; across y, S's sense
         sta runPFT,x
-mrHss:  lda mrEid
-        sta runST,y
-        lda #$01
-        sta mrEp
-        jmp mrHnx
+        txa
+        inx
+        sta mrEid
+mrHss:  sta runST,y
+        bne mrHnx
 mrHsn:  lda #$00
-        sta mrEp
+        sta mrEid
 mrHnx:  iny
-        inc mrX
-        lda mrX
-        cmp lvlDimT             ; MAPW
-        bcc mrHx
+        dec mrCnt
+        bne mrHx
+        iny                     ; past column MAPW-1 and over column 0 of the next row
+        iny
         inc mrY
         lda mrY
         cmp lvlDimT+1           ; MAPH
         bcc mrHy
+        stx mrNext              ; the ids handed out, for brHit and brSplit
 
         ; ---- the per-run bit lookups, which are pure arithmetic on the id ----
         ; EVERY id gets its bit, not just the ones below mrNext. The merge-hazard lists hand out
@@ -27659,8 +27651,8 @@ ${absA('obKy')}
         sta obKT                ; ---- insert entity X, key A, after every key <= it ----
         stx obKI
         ldy obLN
-obIns:  beq obIPut              ; reached the front
-        ldx obLT-1,y
+        beq obIPut              ; an empty list: nothing to pass
+obIns:  ldx obLT-1,y
         lda obKeyT,x
         cmp obKT
         bcc obIPut              ; smaller...
@@ -27668,7 +27660,7 @@ obIns:  beq obIPut              ; reached the front
         txa                     ; larger: it moves up one
         sta obLT,y
         dey
-        jmp obIns
+        bne obIns               ; until the front (Y = 0), which falls into obIPut
 obIPut: lda obKI
         sta obLT,y
         inc obLN
@@ -29037,10 +29029,6 @@ seFT:   !byte ${[0, 1, 2, 3].map(k => SEDGEF[k] ?? 0).join(',')}   ; fully cover
 mrNext: !byte 0
 mrWid:  !byte 0
 mrEid:  !byte 0
-mrWp:   !byte 0
-mrEp:   !byte 0
-mrX:    !byte 0
-mrY:    !byte 0
 ; ---- omTrig: once a frame, the trig and the shared product halves every entity projection uses ----
 ; This was inline in orbMove. It is ~110 bytes with four local labels and no early exit, called
 ; exactly once a frame, and the main code block below ORB_SMALL ran out of room when the two-level
@@ -31304,6 +31292,10 @@ try {
     if (a !== undefined && (L.cwB !== a + 40 || L.cbA !== a + 80 || L.cbB !== a + 120 || (a & 255) + 160 > 256))
       throw new Error(`cwA/cwB/cbA/cbB must be 160 contiguous bytes within one page (fallInv, rfCbS): cwA $${a.toString(16)}, ` +
         `cwB $${(L.cwB ?? 0).toString(16)}, cbA $${(L.cbA ?? 0).toString(16)}, cbB $${(L.cbB ?? 0).toString(16)}`); }
+  // mkRuns patches the low bytes of two operands on mapT (mapT-256 and mapT): mapT must start a page.
+  { const L = r.labels;
+    if (L.mapT !== undefined && (L.mapT & 255))
+      throw new Error(`mapT $${L.mapT.toString(16)} must start a page (mkRuns patches operand low bytes)`); }
   // What is left in VIC BANK 3 for sprites. Sprite data is 64 bytes on a 64-byte boundary, so
   // this is the number that decides how many sprites an object pass can have. No char-ROM window
   // to cut out any more -- that shadow is banks 0 and 2 only, which is half the reason for moving.
