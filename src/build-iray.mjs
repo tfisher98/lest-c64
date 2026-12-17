@@ -726,10 +726,6 @@ const cellOf = (x, y) => y * MAPW + x;
 // ldx/ldy the row, lda rowMulT,x/y -- 7 cycles where the row is in memory. (Until 2026-12-12 it was a
 // subroutine, mulW, that saved Y round the lookup: 24 cycles a call and the load in front of it, at
 // 5-9 calls a frame.) The DDA -- the one hot stride user -- steps by a variable it already loaded.
-// orbProj's per-frame table of |cos| and |sin| multiples (oTmC) is indexed by a cell difference's
-// magnitude, so it needs one entry per cell of the widest or tallest map any level has.
-const MULN = 32;
-if (MAPW > MULN || MAPH > MULN) throw new Error(`level ${LVL} is ${MAPW}x${MAPH}; oTmC's table covers cell differences up to ${MULN - 1}`);
 const ADDX  = (x, c = '') => `        clc\n        adc ${x}${c}`;
 const cellX  = c => c % MAPW;
 const cellY  = c => (c / MAPW) | 0;
@@ -11355,7 +11351,6 @@ ${SPRITES ? `; ---- orb scratch ----
 oaL     = $87
 oaH     = $88
 oaS     = $89
-orL     = $8c
 orH     = $8d
 o0      = $94
 o1      = $95
@@ -11366,7 +11361,7 @@ ohgt    = $9d
 cnB     = $aa                    ; ENTCONE: the cell delta's bearing, as the quadrant is applied
 cnT     = $ab                    ;   ...then its distance's tolerance, then twice it. ZERO PAGE
                                  ;   because this is the hottest test in the entity pass -- it runs
-                                 ;   for every entity every frame, where oax/oay below are only
+                                 ;   for every entity every frame, where orbProj below is only
                                  ;   reached by the ones it lets through.
 cnI     = $ad                    ; CONEGATE: entGate's entity index, its end, whether ANY
 cnEnd   = $ae                    ;   entity passed, and which bit of the LOS row the player's cell
@@ -11374,7 +11369,6 @@ cnAny   = $af                    ;   is. All four die with the gate; none outliv
 
 ocos    = $8500
 ocosS   = $8501
-osin    = $8502
 osinS   = $8503
 fwdL    = $8504
 fwdH    = $8505
@@ -11640,10 +11634,6 @@ krL     = $856c
 krH     = $856d
 oix     = $d0   ; GATEFAST: zero page -- the gate's inlined cone and orbProj both hit these
 oiy     = $d1
-oax     = $8570
-oay     = $8571
-oixS    = $8572
-oiyS    = $8573
 ocl2    = $8593                 ; the bounding box in COLUMNS, not cells
 ocmax   = $8594
 obCL    = $8598                 ; per sprite slot: the orb's cell range, for oSDeseam
@@ -13206,6 +13196,55 @@ m8a:    lda f0LoT,y             ; f(X+Y): the operand's low byte is X
         sta plo
 m8b:    lda f0HiT,y
         sbc f0HiT,x
+        rts
+
+; ---- mulC / mulS: Y * cos(a) / Y * sin(a), Y a signed byte, -> A (high byte) : plo, a signed 16 bits ----
+; orbProj's and rot's products are all one of these two: a cell difference or an offset (two's complement)
+; times this frame's |cos| or |sin| with its sign. The trig is the same for every call of the frame, so omTrig
+; PATCHES it in, once, to the operands below (as mul8 does per call): X into "sbc #", both table reads and
+; the signed-Y fix; the sign as $ff or 0 into the two eors, and as sec or clc ahead of the low subtract.
+; A negative trig subtracts one more (clc), and eor $ff of P-1 is -P, so no negate runs. Y is kept; X is clobbered.
+
+mulC:   tya
+        sec
+mqcS:    sbc #$00                ; Y - X, X = this frame's |trig| (patched by omTrig)
+        bcs mqcP
+        sbc #$00                ; |Y-X| (carry clear: -1, then complement)
+        eor #$ff
+mqcP:    tax                     ; C = 1 on both paths
+mqcR:    sec                     ; patched: clc when the trig is negative -- P - 1 now, and ~(P - 1) = -P below
+mqcA:    lda f0LoT,y             ; f(X+Y): the operand's low byte is X
+        sbc f0LoT,x
+mqcE1:   eor #$00                ; patched: $ff when the trig is negative
+        sta plo
+mqcB:    lda f0HiT,y
+        sbc f0HiT,x
+        cpy #$80
+        bcc mqcD
+mqcF:    sbc #$00                ; Y < 0: its 256*X is in the unsigned product (C = 1 from the cpy)
+mqcD:
+mqcE2:   eor #$00
+        rts
+
+mulS:   tya
+        sec
+mqsS:    sbc #$00                ; Y - X, X = this frame's |trig| (patched by omTrig)
+        bcs mqsP
+        sbc #$00                ; |Y-X| (carry clear: -1, then complement)
+        eor #$ff
+mqsP:    tax                     ; C = 1 on both paths
+mqsR:    sec                     ; patched: clc when the trig is negative -- P - 1 now, and ~(P - 1) = -P below
+mqsA:    lda f0LoT,y             ; f(X+Y): the operand's low byte is X
+        sbc f0LoT,x
+mqsE1:   eor #$00                ; patched: $ff when the trig is negative
+        sta plo
+mqsB:    lda f0HiT,y
+        sbc f0HiT,x
+        cpy #$80
+        bcc mqsD
+mqsF:    sbc #$00                ; Y < 0: its 256*X is in the unsigned product (C = 1 from the cpy)
+mqsD:
+mqsE2:   eor #$00
         rts
 
 ; ================= render: 4x8 multicolor cells + vertical symmetry =================
@@ -19375,46 +19414,27 @@ pcC:    !fill ${IDOL_N}, 0
 pcS:    !fill ${IDOL_N}, 0
 pcP:    !fill ${IDOL_N}, 0
 ` : ''}orbProj:
-        ldy #$00                ; magnitudes and signs, so the products can be unsigned
-        lda oix
-        bpl oipx
-        eor #$ff
-        clc
-        adc #$01
-        ldy #$ff
-oipx:   sta oax
-        sty oixS
-        ldy #$00
-        lda oiy
-        bpl oipy
-        eor #$ff
-        clc
-        adc #$01
-        ldy #$ff
-oipy:   sta oay
-        sty oiyS
-        ; forward = Ix*cos + Iy*sin + kf
-        lda oixS
-        eor ocosS
-        ldy oax
-        jsr oTmC
-        clc                     ; kf goes on with the first term (2026-12-11): the sum is mod 65536
-        lda orL                 ;   either way, and the copy of the first term into fwd, and the
-        adc kfL                 ;   reload of fwdH for the sign test, are gone
+        ; forward = Ix*cos + Iy*sin + kf: mulC / mulS take the cell difference as it is, signed, and their
+        ; patched copies carry the trig's sign -- no magnitude, sign byte, eor or negate
+        ldy oix
+        jsr mulC                ; A:plo = Ix*cos
+        tax
+        clc                     ; kf goes on with the first term: the sum is mod 65536 either way
+        lda plo
+        adc kfL
         sta fwdL
-        lda orH
+        txa
         adc kfH
         sta fwdH
-        lda oiyS
-        eor osinS
-        ldy oay
-        jsr oTmS
+        ldy oiy
+        jsr mulS                ; Iy*sin
+        tax
         clc
-        lda fwdL
-        adc orL
+        lda plo
+        adc fwdL
         sta fwdL
-        lda fwdH
-        adc orH
+        txa
+        adc fwdH
         sta fwdH                ; (N and Z are the adc's: fwdH)
                                 ; behind the camera, or close enough to be inside us. Tested
         bmi opjNo               ; HERE, before "right" costs two more products: at any given
@@ -19423,24 +19443,22 @@ oipy:   sta oay
         cmp #$40
         bcc opjNo
 ofwOk:  ; right = Iy*cos - Ix*sin + kr
-        lda oiyS
-        eor ocosS
-        ldy oay
-        jsr oTmC
-        clc                     ; kr with the first term, as kf above (2026-12-11)
-        lda orL
+        ldy oiy
+        jsr mulC                ; Iy*cos
+        tax
+        clc                     ; kr with the first term, as kf above
+        lda plo
         adc krL
         sta rgtL
-        lda orH
+        txa
         adc krH
         sta rgtH
-        lda oixS
-        eor osinS
-        ldy oax
-        jsr oTmS
+        ldy oix
+        jsr mulS                ; Ix*sin
+        sta orH
         sec
         lda rgtL
-        sbc orL
+        sbc plo
         sta rgtL
         sta o0                  ; |right| -> o0:o1 below starts from right itself
         lda rgtH
@@ -19464,7 +19482,7 @@ ofwOk:  ; right = Iy*cos - Ix*sin + kr
         ; re-running FOVCHK=1 on a route that shows the hole at the screen edge.
         ; Signed compare: right can be negative; forward is known positive here (tested above).
                                 ; |right| -> o0:o1. o0..o2 and ogL/ogH are orbProj's own
-                                ;   scratch, all written AFTER oTmS above, so they are free here
+                                ;   scratch, all written AFTER the last product above, so they are free here
         bpl ofvP
         sec
         lda #$00
@@ -24083,68 +24101,6 @@ oAddS:  clc
         sta o2
         rts
 
-; oTmC / oTmS: Y * |cos| (or |sin|) as a 16-bit product in orL/orH, negated if A is negative.
-; Y is a cell difference's magnitude and |cos|/|sin| are this FRAME's, so the products are a short
-; table of multiples, not a multiply each (2026-10-14: four mul8s an entity, ~95 cycles each with the
-; sign handling; level 9's final room projects eight). The table grows only as far as an entity
-; asks -- omTrig resets it when the angle changes, so a spin past one orb builds a few entries, not
-; MULN. Exact: the same integer products the mul8s gave.
-oTmC:   cpy mcN
-        bcc oTmC1
-        jsr mcGrow
-oTmC1:  pha
-        lda mcLoT,y
-        sta orL
-        lda mcHiT,y
-        jmp oTmN
-oTmS:   cpy mcN
-        bcc oTmS1
-        jsr mcGrow
-oTmS1:  pha
-        lda msLoT,y
-        sta orL
-        lda msHiT,y
-oTmN:   sta orH
-        pla
-        bpl oTmD
-        sec
-        lda #$00
-        sbc orL
-        sta orL
-        lda #$00
-        sbc orH
-        sta orH
-oTmD:   rts
-; mcGrow: extend both tables through entry Y, each from the last by one addition. Keeps A and Y.
-mcGrow: pha
-        sty mcY
-        ldx mcN
-mcGL:   clc
-        lda mcLoT-1,x
-        adc ocos
-        sta mcLoT,x
-        lda mcHiT-1,x
-        adc #$00
-        sta mcHiT,x
-        clc
-        lda msLoT-1,x
-        adc osin
-        sta msLoT,x
-        lda msHiT-1,x
-        adc #$00
-        sta msHiT,x
-        cpx mcY                 ; C set once the entry just built is Y's...
-        inx                     ;   (inx leaves C alone)
-        bcc mcGL
-        stx mcN                 ; ...and now Y+1 entries are valid
-        pla
-        rts
-mcY:    !byte 0
-mcN:    !byte 1                 ; entries valid in the tables below; entry 0 is 0, always
-mcLoT:  !fill ${MULN}, 0             ; i * |cos|, this frame
-mcHiT:  !fill ${MULN}, 0
-msLoT:  !fill ${MULN}, 0             ; i * |sin|
-msHiT:  !fill ${MULN}, 0
 
 
 
@@ -28957,6 +28913,8 @@ seFT:   !byte ${[0, 1, 2, 3].map(k => SEDGEF[k] ?? 0).join(',')}   ; fully cover
 mrNext: !byte 0
 mrWid:  !byte 0
 mrEid:  !byte 0
+omLq:   !byte 0                 ; the angle omTrig last patched the multipliers for: paqL and pa. (0, $ff) is no real angle's pair
+omLa:   !byte $ff               ;   (pa = $ff is q >= 1020, whose paqL is not 0), and the operands start as zeros, so the first call must not skip
 ; ---- omTrig: once a frame, the trig and the shared product halves every entity projection uses ----
 ; This was inline in orbMove. It is ~110 bytes with four local labels and no early exit, called
 ; exactly once a frame, and the main code block below ORB_SMALL ran out of room when the two-level
@@ -28967,6 +28925,12 @@ omTrig:
         ; read backwards (256 - theta; theta = 0 is s = 0, off the end of the table). |cos| and |sin| of the
         ; whole angle are c and s, swapped in the odd quarters.
         !byte $af,<paqL,>paqL   ; lax paqL: A = X = theta (absolute, so it does not matter where compaction puts paqL)
+        cmp omLq                ; the angle is pa and paqL, and nothing else: unchanged since the last call (a walk, a stand-still)
+        bne omNew               ;   means the trig, its signs and the patched multipliers are all still right, and only the
+        ldy pa                  ;   offset below is new
+        cpy omLa
+        beq omMcD
+omNew:  sta omLq
         ldy qcosT,x             ; Y = c, |cos| for the even quarters
         sty rqc
         eor #$ff
@@ -28981,24 +28945,47 @@ omS0:   sta rqs
         ; sin(a) < 0 exactly when bit 7 of pa is set, cos(a) < 0 when bit 7 of pa+64 is, and the quarter is
         ; odd when pa's bit 6 is -- csS, with the swap's flag in bit 7. cos's sign is the other two's eor.
         ; No sign tables, and nothing to build: pa is the table.
+        ; The signs as $ff or 0, for the patches: sin(a) < 0 exactly when pa's bit 7 is set, and cos(a) < 0 when
+        ; bit 7 of pa xor pa<<1 is (pa + 64's bit 7). csS keeps pa<<1: its bit 7 is the odd quarter's flag.
         lda pa
-        sta osinS
-        asl
+        sta omLa                ; (the angle check above stores this)
+        asl                     ; C = pa's bit 7
         sta csS
-        eor osinS
+        lda #$ff
+        adc #$00
+        eor #$ff                ; $ff if C, else 0
+        sta osinS
+        lda csS
+        eor pa
+        asl                     ; C = cos(a) < 0
+        lda #$ff
+        adc #$00
+        eor #$ff
         sta ocosS
         bit csS
         bpl omEv
         ldy rqs                 ; odd quarter: |cos| is s and |sin| is c
         ldx rqc
-omEv:   cpx osin              ; a new |cos| or |sin|: orbProj's table of multiples starts over
-        bne omMcR               ;   (oTmC grows it as entities ask). ocos and osin still hold the
-        cpy ocos                ;   last call's -- nothing else writes them, and they are what the tables were built from
-        beq omMcD
-omMcR:  sty ocos
-        stx osin
-        lda #$01
-        sta mcN
+omEv:   sty mqcS+1              ; Y = |cos|, X = |sin|: into mulC's and mulS's operands (see mulC)
+        sty mqcA+1
+        sty mqcB+1
+        sty mqcF+1
+        stx mqsS+1
+        stx mqsA+1
+        stx mqsB+1
+        stx mqsF+1
+        lda ocosS
+        sta mqcE1+1
+        sta mqcE2+1
+        and #$20
+        eor #$38                ; $38 sec for a positive sign, $18 clc for a negative one
+        sta mqcR
+        lda osinS
+        sta mqsE1+1
+        sta mqsE2+1
+        and #$20
+        eor #$38
+        sta mqsR
         ; ---- the half of every product that all orbs share ----
         ; dx = (orbCell - playerCell) + (0.5 - playerFraction). The right-hand term is the same
         ; for every orb, so (that * cos) and (that * sin) are frame constants. Folding them into
