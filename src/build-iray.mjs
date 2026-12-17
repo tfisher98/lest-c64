@@ -19449,22 +19449,20 @@ ofwOk:  ; right = Iy*cos - Ix*sin + kr
         clc                     ; kr with the first term, as kf above
         lda plo
         adc krL
-        sta rgtL
+        sta oaL                 ; right goes straight to oaL:oaH, where the column wants it (|right| and its side by the fov test below)
         txa
         adc krH
-        sta rgtH
+        sta oaH
         ldy oix
         jsr mulS                ; Ix*sin
         sta orH
         sec
-        lda rgtL
+        lda oaL
         sbc plo
-        sta rgtL
-        sta o0                  ; |right| -> o0:o1 below starts from right itself
-        lda rgtH
+        sta oaL
+        lda oaH
         sbc orH
-        sta rgtH
-        sta o1                  ; (N is the sbc's: rgtH)
+        sta oaH                 ; (N is the sbc's: right's sign)
         ; ---- beside the camera: off screen by construction, so stop HERE ----
         ; The column is F_COL * |right| / forward with F_COL ~ 184. The widest thing drawn is the
         ; exit hole at 36 columns each side of its centre (holeXOffT; the orbs reach 24), and
@@ -19481,17 +19479,22 @@ ofwOk:  ; right = Iy*cos - Ix*sin + kr
         ; dropped. Verified at 3/4: fovBad = 0 on both walkthroughs. Do not tighten this without
         ; re-running FOVCHK=1 on a route that shows the hole at the screen edge.
         ; Signed compare: right can be negative; forward is known positive here (tested above).
-                                ; |right| -> o0:o1. o0..o2 and ogL/ogH are orbProj's own
-                                ;   scratch, all written AFTER the last product above, so they are free here
+                                ; |right| in place, oaL:oaH, with its side in oaS: the test below and the column after it both want it, so every
+                                ;   product from here is done unsigned and negated once. (N is still right's sign.)
         bpl ofvP
+        lda #$ff
+        sta oaS
         sec
         lda #$00
-        sbc o0
-        sta o0
+        sbc oaL
+        sta oaL
         lda #$00
-        sbc o1
-        sta o1
-ofvP:   lda fwdH                ; bound = fwd/2 + fwd/4: fwd is positive, so plain shifts
+        sbc oaH
+        sta oaH
+        bpl ofvQ                ; always: |right| is under 32768
+ofvP:   lda #$00
+        sta oaS
+ofvQ:   lda fwdH                ; bound = fwd/2 + fwd/4: fwd is positive, so plain shifts
         lsr
         sta ogH
         lda fwdL
@@ -19508,11 +19511,11 @@ ofvP:   lda fwdH                ; bound = fwd/2 + fwd/4: fwd is positive, so pla
         lda o2
         adc ogH
         sta ogH
-        lda o1                  ; |right| > bound ?
+        lda oaH                 ; |right| > bound ?
         cmp ogH
         bcc ofvOk
         bne ofvNo
-        lda o0
+        lda oaL
         cmp ogL
         bcc ofvOk
         beq ofvOk
@@ -19600,25 +19603,7 @@ ohOk:   lda o1
         ; column offset = right * (80/tan(FOV/2)) / forward. h is ALREADY 22528/forward, so the
         ; ratio comes free off it -- right*h/183 -- and the 16x16 multiply plus 32-bit shift
         ; that computing right/forward separately would need is gone entirely.
-        lda rgtL
-        sta oaL
-        lda rgtH
-        sta oaH
-; |a| with the sign kept aside, so every product below can be done unsigned and negated once.
-oabs:   lda #$00
-        sta oaS
-        lda oaH
-        bpl oabsD
-        lda #$ff
-        sta oaS
-        sec
-        lda #$00
-        sbc oaL
-        sta oaL
-        lda #$00
-        sbc oaH
-        sta oaH
-oabsD:
+; (|right| and its side, oaL:oaH and oaS, were made above, by the fov test.)
         ldx ohgt
         ldy oaL
         lda oaH
@@ -28953,6 +28938,11 @@ omNew:  sta omLq
         adc #$00
         eor #$ff                ; $ff if C, else 0
         sta osinS
+        sta mqsE1+1
+        sta mqsE2+1
+        and #$20
+        eor #$38                ; $38 sec for a positive sign, $18 clc for a negative one
+        sta mqsR
         lda csS
         eor pa
         asl                     ; C = cos(a) < 0
@@ -28960,6 +28950,11 @@ omNew:  sta omLq
         adc #$00
         eor #$ff
         sta ocosS
+        sta mqcE1+1
+        sta mqcE2+1
+        and #$20
+        eor #$38                ; $38 sec for a positive sign, $18 clc for a negative one
+        sta mqcR
         bit csS
         bpl omEv
         ldy rqs                 ; odd quarter: |cos| is s and |sin| is c
@@ -28972,18 +28967,6 @@ omEv:   sty mqcS+1              ; Y = |cos|, X = |sin|: into mulC's and mulS's o
         stx mqsA+1
         stx mqsB+1
         stx mqsF+1
-        lda ocosS
-        sta mqcE1+1
-        sta mqcE2+1
-        and #$20
-        eor #$38                ; $38 sec for a positive sign, $18 clc for a negative one
-        sta mqcR
-        lda osinS
-        sta mqsE1+1
-        sta mqsE2+1
-        and #$20
-        eor #$38
-        sta mqsR
         ; ---- the half of every product that all orbs share ----
         ; dx = (orbCell - playerCell) + (0.5 - playerFraction). The right-hand term is the same
         ; for every orb, so (that * cos) and (that * sin) are frame constants. Folding them into
