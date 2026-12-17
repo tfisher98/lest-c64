@@ -9106,7 +9106,6 @@ const NOCC = NORB + NHOLE;                       // every entity orbOne can be a
 // the index, and |sin(x)| = |cos(x + quarter turn)| folds the same table.
 const qcos = [...Array(256)].map((_, q) =>
   Math.min(255, Math.round(Math.abs(Math.cos(q / 1024 * 2 * Math.PI)) * 256)));
-const QCOSBASE = +(process.env.QCOSBASE ?? 0xbf00);   // above the image, below the $c000 ceiling
 const recipLo = [], recipHi = [];       // recip[n] = 65536/n, so (P * recip[n]) >> 8 = P*256/n
 for (let n = 0; n < 256; n++) { const v = n === 0 ? 65535 : Math.min(65535, Math.round(65536 / n));
   recipLo.push(v & 255); recipHi.push(v >> 8); }
@@ -15513,8 +15512,9 @@ cuSin:  sty cuP
         lda cuQL                ;   qcosT[r], and comes down it in an even one, qcosT[256 - r]
         bcs cuUp
         eor #$ff
-        adc #$01                ; (C clear) 256 - r ...
-        beq cuZ                 ; ...but r = 0 is a whole quadrant, where the sine is exactly 0
+        tax
+        lda qcosT+1,x           ; 256 - r, and r = 0, a whole quadrant, reads the 0 behind the table: sin = 0
+        bcc cuZ                 ; (C is still clear)
 cuUp:   tax
         lda qcosT,x
 cuZ:    tax                     ; fr
@@ -27239,6 +27239,7 @@ fdWas:  !byte $01               ; not $00 and not $ff: neither state, so the FIR
 ; patched to fr, so a sum past 255 runs on into the next page -- which must be f1. No origin between
 ; the halves of a pair, so compaction moves each pair as one run; asserted after the build.
         * = ${hx16(RELOC)}
+qcosT: !byte ${qcos.join(',')}   ; read at 256 - theta too (omTrig, castRay's cuSin): theta = 0 is the byte behind the table, f0LoT[0] = f(0) = 0
 f0LoT:  ${chunk(f0Lo).trim()}
 f1LoT:  ${chunk(f1Lo).trim()}
         * = ${hx16(RELOC + 0x200)}
@@ -28934,12 +28935,9 @@ omNew:  sta omLq
         ldy qcosT,x             ; Y = c, |cos| for the even quarters
         sty rqc
         eor #$ff
-        sec
-        adc #$00                ; 256 - theta, and A = 0 for theta = 0: that IS s
-        beq omS0
         tax
-        lda qcosT,x
-omS0:   sta rqs
+        lda qcosT+1,x           ; 256 - theta (the byte behind the table is 0: theta = 0 is s = 0)
+        sta rqs
         tax                     ; X = |sin|
         ; The signs, as bit 7 of a byte (every user reads only that: oTmN's bpl, the eors of two of them):
         ; sin(a) < 0 exactly when bit 7 of pa is set, cos(a) < 0 when bit 7 of pa+64 is, and the quarter is
@@ -29989,8 +29987,6 @@ lkBitT: !byte ${LVSKIP_KEY.map(k => hx(k[1])).join(',')}   ; ...and its row bit
         ; site is gated on another broke the DEFAULT build outright.
         * = $be00
 angMidT: !byte ${angMidT.join(',')}
-        * = ${hx(QCOSBASE)}
-qcosT: !byte ${qcos.join(',')}
 
 `;
 
@@ -30906,10 +30902,11 @@ try {
     genOpts: { now: !!process.env.ENDGENNOW, gap: (process.env.ENDGAP ?? '300,4').split(',').map(Number) },
     ramp: (([at, cap, climb]) => ({ at, cap, climb }))((process.env.ENDRAMP ?? '30,119,2').split(',').map(Number)) } : null;
   // castRay's side-distance multiply reads f(fr+m) through f0LoT/f0HiT and on into the next page, so
-  // each f1 table must be the page right after its f0 table (see sideMulAxis and the tables' origins)
-  for (const [a, b] of [['f0LoT', 'f1LoT'], ['f0HiT', 'f1HiT']])
+  // each f1 table must be the page right after its f0 table (see sideMulAxis and the tables' origins);
+  // and f0LoT right behind qcosT, whose sine read at 256 - theta (omTrig, cuSin) ends on f0LoT[0] = 0
+  for (const [a, b] of [['qcosT', 'f0LoT'], ['f0LoT', 'f1LoT'], ['f0HiT', 'f1HiT']])
     if ((r.labels[a] & 255) || r.labels[b] !== r.labels[a] + 0x100) throw new Error(
-      `${b} at ${hx16(r.labels[b])} must be the page right after ${a} at ${hx16(r.labels[a])} (sideMulAxis reads across them)`);
+      `${b} at ${hx16(r.labels[b])} must be the page right after ${a} at ${hx16(r.labels[a])} (they are read across)`);
   // chainPg: the chain-entry jmps carry their target's high byte compiled in (bkJmp, slJmp1/2,
   // edJmp1/2), so every entry blkLoT/sldLoT/edgLoT can name must be on that jmp's page
   for (const [pg, ents] of [['bkA12', blkEnt('')], ...(SLBR ? [] : [['slA0', sldEnt('')]]), ['edA0', edgEnt('')]])
