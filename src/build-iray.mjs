@@ -1171,8 +1171,9 @@ const hK = (HL, y, c, C) => HALFC === '2' ? HL.log[y] + ((HL.cof[c] + C + 1) >> 
 //   h4 + 2 = E4[k] + 2 - (E4[k] - E4[k+1]) * q / 8,   colH = (h4 + 2) >> 2 (rounded),  colHF = (h4 + 2) & 3
 // colH is what is drawn and what every other reader sees. colHF is the quarter pixel below it, which
 // interpSpan puts into the Bresenham: the start in the first error, the end in the slope.
-const HFRAC = process.env.HFRAC === '1' || process.env.HFRAC === '2';
-const HFSPAN = process.env.HFRAC === '2';           // 1: the lookup alone (colHF is written, nothing reads it); 2: interpSpan uses it
+const HFRAC = ['1', '2', '3'].includes(process.env.HFRAC);
+const HFLIN = process.env.HFRAC === '3';             // 3: the linear-adjustment lookup (hfLinBuild), with HFRAC=2's span
+const HFSPAN = process.env.HFRAC === '2' || HFLIN;           // 1: the lookup alone (colHF is written, nothing reads it); 2: interpSpan uses it
 const HF_BIAS = +(process.env.HFBIAS ?? -4);       // K units: the model's phase sweep (hrank), -4 the best median
 const hfBuild = S => {
   const k0 = H_SAT + H_LC - 1 / S, lgk = j => S * (Math.log2(j) - k0 + H_LC);
@@ -1189,9 +1190,54 @@ const hfBuild = S => {
 // what castRay does, for every distance and column: { px, a } = colH, colHF
 const hfLook = (HF, y, m, c) => { const f = HF.fy[y] + m + HF.cF[c], q = f & 7, k = HF.kI[y] + HF.cI[c] + (f >> 3);
   const A = HF.eLo[k] + HF.dq[HF.dI8[k] + q]; return { k, px: HF.eHi[k] + (A >> 2), a: A & 3 }; };
-let HL, HF = null;
-for (let S = 60; ; S -= 0.05) { HL = hBuild(S); if (HL.top <= 255 && (!HFRAC || hfBuild(S).top <= 255)) break; }
-if (HFRAC) {
+// ---- HFRAC=3 (2026-12-18): the lookup as a linear part and adjustments (build/hlin.mjs is the model) ----
+//   y = the row (the piecewise-linear log, 32 rows an octave), z = 1.25 y is 40 steps an octave = S, so k = z + adj + a - cos:
+//   k4 (quarters of k) = KB[y] + T[ix] - cofN[c],  ix = 5 y mod 160 (5 y below row 32) + G[m]   (m = the 3 bits below the row)
+//   T[ix] = ix + adj, the log's curve over the piecewise line, the same in every octave; rows 0-31 have a table of their own
+//   KB[y] = 160 * octave + a.   Then h = 135 - k + ecur(k), ecur = h + k - 135, a byte at 8.1 arguments (7.1 values):
+//   V = h4 + 2 = 542 - k4 + e4, e4 = 2 E2[idx] (k4 even, idx = k4 >> 1) or E2[idx] + E2[idx+1].
+const hfLinBuild = () => {
+  const S = 40, ecur = k => 254 * 2 ** (-k / S) + k - 135;
+  const cofN = hCos.map(v => Math.round(4 * S * Math.log2(1 / v)));
+  const G = [...Array(8)].map((_, m) => (m + (m >> 2)) >> 1);
+  const rm = [...Array(HROWS)].map((_, y) => y < 32 ? 5 * y : 5 * (y % 32));
+  const TH0 = [...Array(160)].map((_, i) => i + Math.round(4 * 40 * (Math.log2(1 + (i + .5) / 160) - (i + .5) / 160)));
+  const TL = [...Array(160)].map((_, i) => { const y = (i + .5) / 4 / 1.25; return Math.max(41, Math.min(255, Math.round(4 * S * (Math.log2(Math.max(y, .5)) - H_SAT)))); });
+  const E2 = [...Array(520)].map((_, i) => Math.max(0, Math.min(255, Math.round(2 * ecur(i / 2)))));
+  const kb = a4 => [...Array(HROWS)].map((_, y) => y < 32 ? 0 : 160 * (y >> 5) + a4);
+  const k4of = (a4, y, m, c) => { const ix = rm[y] + G[m]; return kb(a4)[y] + (y < 32 ? TL[ix] : TH0[ix]) - cofN[c]; };
+  // a4 so the signed k error is zero over the distances the game uses (log-uniform, away from the clamps)
+  let a4 = Math.round(4 * (S * (5 - H_SAT) - 40)), s = 0, n = 0;
+  for (let c = 0; c < NLOG; c += 3) for (let H = 1; H < 24; H++) for (let Lo = 0; Lo < 256; Lo += 7) {
+    const sh = HZSHIFT(H), y = HZBASE[H] | (Lo >> sh), m = (Lo >> (sh - 3)) & 7, d = H * 256 + Lo;
+    const kt = 4 * S * (Math.log2(d / 8) - H_SAT + Math.log2(hCos[c])); if (kt < 8 || kt > 900) continue;
+    s += kt - k4of(a4, y, m, c); n++;
+  }
+  a4 += Math.round(s / n);
+  const KB = kb(a4);
+  return { S, a4, cofN, G, rm, TH: TH0, TL, E2, KBL: KB.map(v => v & 255), KBH: KB.map(v => v >> 8),
+    // what castRay does: { px, a } = colH, colHF  (V clamped as the asm cannot: it does not need to, see the guard)
+    look: (y, m, c) => { const k4 = k4of(a4, y, m, c); if (k4 < 0 || k4 > 1000) return { k4, px: -1, a: 0 };
+      const idx = k4 >> 1, e4 = (k4 & 1) ? E2[idx] + E2[idx + 1] : 2 * E2[idx], V = 542 - k4 + e4; return { k4, px: V >> 2, a: V & 3 }; } };
+};
+let HL, HF = null, HFL = null;
+for (let S = 60; ; S -= 0.05) { HL = hBuild(S); if (HL.top <= 255 && (!HFRAC || HFLIN || hfBuild(S).top <= 255)) break; }
+if (HFLIN) {
+  if (!HZ5) throw new Error('HFRAC needs HZ5 (the fold is five zones)');
+  HFL = hfLinBuild();
+  let worst = 0, sum = 0, sg = 0, n = 0;
+  for (let d = 1; d < 24 * 256; d++) {
+    const H = d >> 8, Lo = d & 255, sh = HZSHIFT(H), y = HZBASE[H] | (Lo >> sh), m = (Lo >> (sh - 3)) & 7;
+    for (let c = 0; c < NLOG; c++) {
+      const r = HFL.look(y, m, c), ex = 2816 * 8 / (d * hCos[c]);
+      if (r.px < 0) throw new Error('HFRAC=3: k4 = ' + r.k4 + ' at d ' + d + ', column ' + c + ' -- off the tables');
+      if (r.px > 254) { if (ex < 250) throw new Error('HFRAC=3: px ' + r.px + ' at d ' + d + ' c ' + c); continue; }
+      const got = (4 * r.px + r.a - 2) / 4, e = Math.abs(Math.min(100, got) - Math.min(100, ex)); sum += e; sg += Math.min(100, got) - Math.min(100, ex); n++; worst = Math.max(worst, e);
+    }
+  }
+  console.log('HFRAC=3: a4 ' + HFL.a4 + ', worst ' + worst.toFixed(2) + 'px / mean |err| ' + (sum / n).toFixed(3) + ' signed ' + (sg / n).toFixed(3) + ' vs exact (capped at 100)');
+}
+if (HFRAC && !HFLIN) {
   if (!HZ5) throw new Error('HFRAC needs HZ5 (the fold is five zones)');
   HF = hfBuild(HL.S);
   let worst = 0, sum = 0, n = 0;
@@ -16420,7 +16466,96 @@ hf0:    sta mT3                 ; remL >> (s - 3): m is its low three bits
         lsr
         ora hzBaseT,x
         tax                     ; X = the row
-hzLg:   lda hLogT,x             ; the row's log distance, parked for pivOne
+${HFLIN ? `hzLg:   lda hLogT,x             ; the row's log distance, parked for pivOne
+        sta rcpT,y
+        ; ---- HFRAC=3 (see hfLinBuild): k4 = KB[row] + T[5 y mod 160 + G[m]] - cofN[col], the quarters of k ----
+        lda mT3
+        and #$07                ; m, the bits below the row
+        tay
+        lda hlGT,y              ; G[m]: what they are worth in quarters of z (z = 1.25 y)
+        clc
+        adc hlRmT,x             ; + 5 y mod 160 (5 y below row 32): the place in the octave
+        tay
+        cpx #32
+        bcs hlLt
+        lda hlTL,y              ; rows 0-31: k itself
+        bcc hlAd                ; always
+hlLt:   lda hlTH,y              ; the octave's curve: the place + adj
+hlAd:   clc
+        adc hlKBL,x             ; + 160 * the octave + a
+        sta hfA
+        lda hlKBH,x
+        adc #$00
+        sta hfB
+        ldy col
+        lda hfA
+        sec
+        sbc hlCofNT,y           ; - the column's cos
+        sta hfA
+        lda hfB
+        sbc #$00
+        sta hfB                 ; k4, 0..~980 (the tables see to its not going below 0)
+        lda #$1e
+        sec
+        sbc hfA
+        sta hfCnt
+        lda #$02
+        sbc hfB
+        sta hfM                ; V = 542 - k4 + e4, V = h4 + 2: quarter pixels, rounded
+        lda hfB
+        lsr                     ; idx = k4 >> 1 (9 bits), its top bit now in hfB
+        sta hfB
+        lda hfA
+        ror                     ; A = idx low, C = the odd quarter
+        tax
+        lda hfB
+        bne hlP1
+        bcs hlO0
+        lda hlE,x
+        asl
+        sta hfA
+        lda #$00
+        rol
+        jmp hlSm
+hlO0:   lda hlE,x
+        clc
+        adc hlE+1,x
+        sta hfA
+        lda #$00
+        rol
+        jmp hlSm
+hlP1:   bcs hlO1
+        lda hlE+256,x
+        asl
+        sta hfA
+        lda #$00
+        rol
+        jmp hlSm
+hlO1:   lda hlE+256,x
+        clc
+        adc hlE+257,x
+        sta hfA
+        lda #$00
+        rol
+hlSm:   sta hfB                 ; e4 = 2 E2[idx], or E2[idx] + E2[idx+1] for the odd quarter: 9 bits
+        lda hfCnt
+        clc
+        adc hfA
+        sta hfCnt
+        lda hfM
+        adc hfB
+        sta hfM
+        lda hfCnt
+        and #$03
+        sta colHF,y             ; the quarter pixel below colH
+        lsr hfM
+        ror hfCnt
+        lsr hfM
+        ror hfCnt                 ; V >> 2
+        lda hfCnt
+        sta colH,y
+        rts
+` : `hzLg:   lda hLogT,x             ; the row's log distance, parked for pivOne
         sta rcpT,y
         lda mT3
         and #$07                ; m
@@ -16453,7 +16588,7 @@ hzLg:   lda hLogT,x             ; the row's log distance, parked for pivOne
         adc hHiT,x
         sta colH,y
         rts
-;@@HFHZ-END
+`};@@HFHZ-END
 ;@@OLDHZ-BEGIN
 ${HZ5 ? `        ; FIVE zones (HZ5), tested nearest first -- 70% of rays end within 2 cells, 89% within 4 -- and
         ; the shifts share one chain: 3 lsr from hz3, 4 from hz4, 5 from here. The last one leaves C =
@@ -24736,7 +24871,14 @@ bfsSdN: inx
         * = ${hx16(HTABLE)}
 hExpT:  ${chunk(HL.exp, 32).trim()}
 hLogT:  ${chunk(HL.log, 32).trim()}
-${HFRAC ? `hLogKT: ${chunk(HF.kI, 32).trim()}
+${HFLIN ? `hlRmT:  ${chunk(HFL.rm, 32).trim()}
+hlKBL:  ${chunk(HFL.KBL, 32).trim()}
+hlKBH:  ${chunk(HFL.KBH, 32).trim()}
+hlTL:   ${chunk(HFL.TL, 32).trim()}
+hlTH:   ${chunk(HFL.TH, 32).trim()}
+hlGT:   ${chunk(HFL.G, 32).trim()}
+hlE:    ${chunk(HFL.E2, 32).trim()}
+` : ''}${HFRAC && !HFLIN ? `hLogKT: ${chunk(HF.kI, 32).trim()}
 hLfyT:  ${chunk(HF.fy, 32).trim()}
 hHiT:   ${chunk(HF.eHi, 32).trim()}
 hLoT:   ${chunk(HF.eLo, 32).trim()}
@@ -27957,7 +28099,8 @@ pgNo:   rts
         * = ${hx16(RELOC + 0x1200)}
 ; S*log2(cos) per column, offset to be >= 0: the height lookup's add (see hBuild)
 hCofT:  !byte ${HL.cof.join(',')}
-${HFRAC ? `hCofIT: !byte ${HF.cI.join(',')}
+${HFLIN ? `hlCofNT: !byte ${HFL.cofN.join(',')}
+` : ''}${HFRAC && !HFLIN ? `hCofIT: !byte ${HF.cI.join(',')}
 hCofFT: !byte ${HF.cF.join(',')}
 ` : ''}        * = $98a0
 
@@ -30526,7 +30669,8 @@ const ALIGNED_T = {
     // the high byte alone, and a relayout once put them at $975e -- every wall the height of one $5e
     // rows further down, "everything looked stretched vertically" -- the user.)
     hExpT: 256, hLogT: 256, hCofT: { within: NLOG },
-    ...(HFRAC ? { hLogKT: 256, hLfyT: 256, hHiT: 256, hLoT: 256, hDI8T: 256, hDqT: { within: HF.dq.length }, hCofIT: { within: NLOG }, hCofFT: { within: NLOG } } : {}),
+    ...(HFLIN ? { hlRmT: { within: HROWS }, hlKBL: { within: HROWS }, hlKBH: { within: HROWS }, hlTL: { within: 160 }, hlTH: { within: 160 }, hlGT: { within: 8 }, hlE: 256, hlCofNT: { within: NLOG } } : {}),
+    ...(HFRAC && !HFLIN ? { hLogKT: 256, hLfyT: 256, hHiT: 256, hLoT: 256, hDI8T: 256, hDqT: { within: HF.dq.length }, hCofIT: { within: NLOG }, hCofFT: { within: NLOG } } : {}),
     // (SEAMLOG's tables are not listed: everything here starts a page, and a crossing costs a lookup one
     // cycle -- the page starts cost the arena a kilobyte, measured.)
     // ---- THE ANGEL'S TWO DISTANCE MAPS MUST SHARE A LOW BYTE ----
