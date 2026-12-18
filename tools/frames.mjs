@@ -66,11 +66,13 @@ launch([...LAUNCH_FLAGS, '-warp', '-remotemonitor', '-remotemonitoraddress', `ip
   '-autostart', disk], { hardCapMs: 240000, label: 'frames' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const mon = await textMonitor(PORT), cmd = mon.cmd;
+// a monitor reply that is not the shape we parse (seen under load, 2026-12-18: exec returned null): say what it WAS, as the last line of stderr
+const grab = (re, s, what) => { const r = re.exec(s); if (!r) { console.error(`monitor reply to "${what}" did not match ${re}: ${JSON.stringify(s)}`); process.exit(1); } return r; };
 const PR = /\(C:\$([0-9a-f]{4})\) $/;
 // (VICE's text monitor sends nothing on connect: the first prompt arrives with the first reply)
 // First to rgGo, frame 0 of play on the rig's level; only then the per-frame stops.
 await cmd(`break ${GO.toString(16)}`);
-for (;;) { const o = await cmd('x'); if (parseInt(PR.exec(o)[1], 16) === GO) break; }
+for (;;) { const o = await cmd('x'); if (parseInt(grab(PR, o, "x")[1], 16) === GO) break; }
 await cmd('delete');                                    // (no argument: every checkpoint)
 await cmd(`break ${MNEXT.toString(16)}`);
 await cmd(`break ${END.toString(16)}`);
@@ -79,7 +81,7 @@ let lastFlip = false;
 const tmpf = join(tmp, 'scr.bin');
 for (;;) {
   const o = await cmd('x');                             // run to the next stop
-  const pc = parseInt(PR.exec(o)[1], 16);
+  const pc = parseInt(grab(PR, o, "x")[1], 16);
   if (pc === END) {
     // THE PIPELINE: benchEnd comes right after the last frame is SUBMITTED, before the IRQ puts it up
     // (the old loop reached benchEnd after its flip). Run on to that flip and record it too, so both
@@ -88,11 +90,11 @@ for (;;) {
     // ...but only if one IS waiting: a fall or death frame (mvs) waits for its own flip, so a bench
     // that ends on one has nothing left to go up, and a breakpoint would wait for ever
     const q = await cmd(`m ${SYMS.flipReq.toString(16)} ${SYMS.flipReq.toString(16)}`);
-    if (parseInt(/:[0-9a-f]{4}\s+([0-9a-f]{2})/i.exec(q)[1], 16) === 0) break;
+    if (parseInt(grab(/:[0-9a-f]{4}\s+([0-9a-f]{2})/i, q, "m flipReq")[1], 16) === 0) break;
     lastFlip = true; await cmd('delete'); await cmd(`break ${MNEXT.toString(16)}`); continue; }
   if (pc !== MNEXT) continue;
   const m = await cmd(`m ${BASEHI.toString(16)} ${BASEHI.toString(16)}`);
-  const hi = parseInt(/:[0-9a-f]{4}\s+([0-9a-f]{2})/i.exec(m)[1], 16);
+  const hi = parseInt(grab(/:[0-9a-f]{4}\s+([0-9a-f]{2})/i, m, "m BASEHI")[1], 16);
   const shown = (hi === 0xe0 ? 0xe400 : 0xe000);       // baseHi = next to DRAW; the other is on screen
   try { unlinkSync(tmpf); } catch {}
   await cmd(`bsave "${tmpf}" 0 ${shown.toString(16)} ${(shown + 999).toString(16)}`);
