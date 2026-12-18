@@ -1159,8 +1159,52 @@ const hBuild = S => {
 };
 // k as castRay forms it: HALFC 2 halves (hCofT + C), the lost bit rounding up through the carry
 const hK = (HL, y, c, C) => HALFC === '2' ? HL.log[y] + ((HL.cof[c] + C + 1) >> 1) : HL.log[y] + HL.cof[c] + C;
-let HL;
-for (let S = 60; ; S -= 0.05) { HL = hBuild(S); if (HL.top <= 255) break; }
+// ---- HFRAC (2026-12-17): the height with fraction bits, for the shimmer ----
+// The lookup above rounds twice: the row's log (what the distance's bits below the row are worth is lost),
+// and the exp table's whole pixel. Each endpoint of a span then carries up to a pixel of its own error and
+// the straight line between them wobbles as the player moves (build/hrank*.mjs: the model, 120 paths).
+// HFRAC keeps the bits. K is in EIGHTHS of a table step:
+//   K = LF[y] + m + cof8[c],   k = K >> 3, q = K & 7,   m = the three bits of remL just below the row's
+// (y = the row's bits, the fold's shift is s: m = (remL >> (s - 3)) & 7. The row's log slope is 1.28 steps a row
+// so m's true weight is 1.28 eighths each; 1 costs 4 points of the model's 44% and saves a table.)
+// The height is the exp table at that fraction, in QUARTER pixels (E4 = 4 * exp), linear between k and k+1:
+//   h4 + 2 = E4[k] + 2 - (E4[k] - E4[k+1]) * q / 8,   colH = (h4 + 2) >> 2 (rounded),  colHF = (h4 + 2) & 3
+// colH is what is drawn and what every other reader sees. colHF is the quarter pixel below it, which
+// interpSpan puts into the Bresenham: the start in the first error, the end in the slope.
+const HFRAC = process.env.HFRAC === '1' || process.env.HFRAC === '2';
+const HFSPAN = process.env.HFRAC === '2';           // 1: the lookup alone (colHF is written, nothing reads it); 2: interpSpan uses it
+const HF_BIAS = +(process.env.HFBIAS ?? -4);       // K units: the model's phase sweep (hrank), -4 the best median
+const hfBuild = S => {
+  const k0 = H_SAT + H_LC - 1 / S, lgk = j => S * (Math.log2(j) - k0 + H_LC);
+  const LF = [...Array(HROWS)].map((_, y) => Math.max(0, Math.round(8 * lgk(hJofY(y) + hBinW(y) / 2)) + HF_BIAS));
+  const cof8 = hCos.map(v => Math.round(8 * S * (Math.log2(v) - H_LC)));
+  const E4 = [...Array(257)].map((_, k) => Math.round(4 * Math.max(1, Math.min(254, 2816 / 2 ** (Math.min(k, 255) / S + k0)))));
+  const dI = [...Array(256)].map((_, k) => E4[k] - E4[k + 1]);
+  const NDI = Math.max(...dI) + 1;
+  const dq = [...Array(NDI * 8)].map((_, i) => 18 - Math.round((i >> 3) * (i & 7) / 8));
+  return { S, kI: LF.map(v => v >> 3), fy: LF.map(v => v & 7), cI: cof8.map(v => v >> 3), cF: cof8.map(v => v & 7),
+    eHi: E4.slice(0, 256).map(v => Math.max(0, (v >> 2) - 4)), eLo: E4.slice(0, 256).map(v => v & 3), dI8: dI.map(d => d * 8), dq,
+    top: Math.max(...LF.map(v => v >> 3)) + Math.max(...cof8.map(v => v >> 3)) + 2 };
+};
+// what castRay does, for every distance and column: { px, a } = colH, colHF
+const hfLook = (HF, y, m, c) => { const f = HF.fy[y] + m + HF.cF[c], q = f & 7, k = HF.kI[y] + HF.cI[c] + (f >> 3);
+  const A = HF.eLo[k] + HF.dq[HF.dI8[k] + q]; return { k, px: HF.eHi[k] + (A >> 2), a: A & 3 }; };
+let HL, HF = null;
+for (let S = 60; ; S -= 0.05) { HL = hBuild(S); if (HL.top <= 255 && (!HFRAC || hfBuild(S).top <= 255)) break; }
+if (HFRAC) {
+  if (!HZ5) throw new Error('HFRAC needs HZ5 (the fold is five zones)');
+  HF = hfBuild(HL.S);
+  let worst = 0, sum = 0, n = 0;
+  for (let d = 1; d < 24 * 256; d++) {
+    const H = d >> 8, Lo = d & 255, sh = HZSHIFT(H), y = HZBASE[H] | (Lo >> sh), m = (Lo >> (sh - 3)) & 7;
+    for (let c = 0; c < NLOG; c++) {
+      const r = hfLook(HF, y, m, c), ex = 2816 * 8 / (d * hCos[c]);
+      if (r.k > 255) throw new Error(`HFRAC: k = ${r.k} at d ${d}, column ${c} -- past its page`);
+      const e = Math.abs(Math.min(100, r.px) - Math.min(100, ex)); sum += e; n++; worst = Math.max(worst, e);
+    }
+  }
+  console.log(`HFRAC: S ${HL.S.toFixed(2)}, bias ${HF_BIAS}, ${HF.dq.length} dq, worst ${worst.toFixed(2)}px / mean ${(sum / n).toFixed(3)}px vs exact (capped at 100)`);
+}
 // the guard: the lookup castRay does, modelled for every column x distance it can be asked --
 // the fold, its carry, the add -- against the exact height. Within one page, and no worse than the
 // 10 groups were: 3px near (remH 0-3), 1px beyond, capped at 100 as drawn.
@@ -4053,7 +4097,7 @@ if (RCPY) {
   console.log(`RCPY: u from logs, ${n} (row, sin, 2R) points with 1.5 <= u <= 60: ${bad} off by more than 6% + 1, worst ${(worst * 100).toFixed(1)}% of u (PVK ${PVK}, S ${HL.S.toFixed(1)})`);
   if (bad > n * 0.02) throw new Error('RCPY: the log-domain u is off (constants?)');
 }
-const WB_SAVE = ['colH', 'idT', 'faceIdT', ...(RCPY ? ['rcpT'] : ['remLoT', 'remHiT'])].slice(0, SEAMS || PIVOT ? 5 : 3);   // wbCast's per-column save
+const WB_SAVE = ['colH', 'idT', 'faceIdT', ...(RCPY ? ['rcpT'] : ['remLoT', 'remHiT']), ...(HFRAC ? ['colHF'] : [])].slice(0, SEAMS || PIVOT ? 6 : 3);   // wbCast's per-column save
 const S2S = +(process.env.SEAMLOGS ?? 64), S2M = +(process.env.SEAMLOGM ?? 7), S2Q = 94;   // S, mantissa bits, half-FOV in quarter-units
 if (SEAMLOG && (![48, 64].includes(S2S) || ![7, 8].includes(S2M))) throw new Error('SEAMLOGS is 48 or 64, SEAMLOGM 7 or 8');
 // At S = 64 the exponent's share x * 64 is a shift: s2LgM holds the mantissa's log * 4 (< 256), and
@@ -4227,7 +4271,8 @@ ${s2Log('s2D', 'sbL', 'sbH', 's2LDL', 's2LDH')}
 // to interpSpan and interpSpan's exits (isRt, isDx, isDn) jump on to seamSpan: 6 cycles a face
 // where jsr / rts / jmp were 15. Not with PROFSUB, which ticks between the two.
 const IS_TAIL = () => SEAMS && !PROFSUB;
-const IS_EXIT = () => IS_TAIL() ? 'jmp seamSpan' : 'rts';
+const IS_EXIT0 = () => IS_TAIL() ? 'jmp seamSpan' : 'rts';
+const IS_EXIT = () => HFSPAN ? 'jmp hfDone' : IS_EXIT0();   // HFRAC=2: through the split dispatcher (hfDone)
 // SEAMHYST: hold a panel line where it was last frame while the newly solved position stays
 // within one column of it. NOT a precision fix and not a substitute for one -- it exists because
 // precision cannot win this fight. Measured on the centre seam at PX=05a5 PY=061b PA=0d PAF=40,
@@ -6093,6 +6138,7 @@ Object.assign(RUNTIME_BUFS, {
   // 176, 15 of slack over the highest index anything can form, until those 15 were the difference
   // between level 10's corner exit fitting the arena and not (2026-11-11).
   ...(RCPY ? {} : { remHiT: 161 }),
+  ...(HFRAC ? { colHF: NLOG } : {}),
   krillRt: 251,         // Krill's RUNTIME resident -- see krillRt
   arcMap: CELLCODES,    // the fall's cell code -> arc code map, built at runtime by arcBld
   // The seam-stability and seam-edge scratch, declared so their two pages stop being written off
@@ -11746,6 +11792,16 @@ bndT    = $9180                 ; columns where a face or saturation state begin
                                 ;   64 entries from $9180 end at $91bf: no page crossed, so
                                 ;   the indexed reads cost exactly what they did.
 remLoT  = $8300                 ; per marched column: castRay's raw hit distance, 8.8 cells.
+${HFRAC ? `colHF   = $a803                 ; HFRAC: the quarter pixel below colH (0..3), per column castRay cast
+mT3     = $d2                   ; HFRAC: castRay's remL shifted to its row's bit above m, and the lookup's scratch
+hfF     = $d3
+hfA     = $d4                   ; HFRAC, interpSpan: the span's start fraction, the height step's high byte, the sign
+hfB     = $d5
+hfCnt   = $d6                   ; HFRAC=2, interpSpan: the right ends pushed and not yet interpolated
+hfSL    = $d7                   ;   the span as it came in (the pieces change spanL/spanR; seamSpan wants the whole)
+hfSR    = $d8
+hfM     = $d9                   ;   the midpoint column
+` : ''}
 ${RCPY ? `rcpT    = remLoT                ;   (RCPY: no raw distance any more -- per column the hint's 163/d, see hzLg)` : `remHiT  = $a803                 ;   Parked so u can be derived later, only where it is needed.`}
 
         * = $0801
@@ -15703,6 +15759,178 @@ isAhi: sec
         bcs isAsb           ; always
 
 ; ===== interpolate colH linearly across a same-face span [spanL,spanR] (Bresenham) =====
+;@@HFIS-BEGIN
+        ; ---- SPLITTING: a span of 64 columns or more is two spans (each half a quarter-pixel line the byte loop can hold) ----
+        ; The midpoint's height is (VL + VR) >> 1 in quarter pixels (V = 4P + a = h4 + 2), put into colH/colHF at the mid column --
+        ; the left half stops before it and the right half starts from it. A column off-centre when the width is odd, which is half
+        ; a column's rise on a span this wide. The right end waits on the stack; hfDone runs it when the left half is done.
+hfSplit: lsr                    ; A = the width: half of it
+        clc
+        adc spanL
+        sta hfM                 ; the mid column
+        lda spanR
+        pha
+        inc hfCnt
+        ldx spanL
+        lda colH,x
+        ldx spanR
+        clc
+        adc colH,x              ; PL + PR: 9 bits, the ninth in C
+        ror                     ; C = its low bit
+        sta hfB                 ; (PL + PR) >> 1
+        lda #$00
+        rol
+        asl
+        sta hfF                 ; 2 * the low bit
+        ldx spanL
+        lda colHF,x
+        ldx spanR
+        clc
+        adc colHF,x
+        lsr                     ; (aL + aR) >> 1
+        clc
+        adc hfF                 ; t, 0..5: the quarter pixels the two halves carry to the midpoint
+        sta hfF
+        lsr
+        lsr
+        clc
+        adc hfB                 ; the midpoint's pixel
+        ldx hfM
+        sta colH,x
+        lda hfF
+        and #$03
+        sta colHF,x
+        stx spanR               ; the left half: [spanL, mid]
+        jmp isSub
+hfDone: lda hfCnt                ; a piece is done
+        beq hfOut
+        dec hfCnt
+        lda spanR               ; the right half: [mid, the pushed end]
+        sta spanL
+        pla
+        sta spanR
+        jmp isSub
+hfOut:  lda hfSL                ; all done: the span as it came in, for seamSpan
+        sta spanL
+        lda hfSR
+        sta spanR
+        ${IS_EXIT0()}
+interpSpan:
+        lda spanL
+        sta hfSL
+        lda spanR
+        sta hfSR
+        lda #$00
+        sta hfCnt
+isSub:
+        ; HFRAC: the span runs between two heights known to a quarter pixel: P (colH, the pixel drawn, rounded) and a
+        ; (colHF), so h4 + 2 = 4P + a. The line is  P + floor((a*dx + N*i) / T)  with the error term starting at
+        ; a*T/4 and gaining N a column, T = dx << f and N = the height step in 2^-f pixels. f is as fine as T and N
+        ; fit a byte: 2 for a span under 64 wide (N is then the quarter pixels, 4|dP| +- da), 1 under 128, else 0,
+        ; and a step of 64 pixels or more is its whole pixels. A falling line is the mirror (4 - a, one less).
+        lda spanR
+        sec
+        sbc spanL
+        sta dxv                 ; width (>=1)
+        cmp #$02
+        bcc isRt                ; no interior columns
+        cmp #$40
+        bcs hfSplit             ; 64 or wider: two pieces
+        ldx spanL
+        lda colH,x
+        sta hcur                ; P of the left end
+        lda colHF,x
+        sta hfA                 ; its a
+        ldx spanR
+        lda colHF,x
+        sec
+        sbc hfA
+        sta hfB                 ; da = a(R) - a(L), -3..3
+        lda colH,x
+        sec
+        sbc hcur                ; dP: C = no borrow (rising or level)
+        bcs hfUp
+        eor #$ff
+        clc
+        adc #$01
+        sta dyv                 ; |dP|, falling
+        lda #$01
+        bne hfSg
+hfUp:   sta dyv
+        bne hfRise
+        lda hfB                 ; level at the pixel: the quarter pixels say which way
+        bpl hfRise
+        lda #$01
+        bne hfSg
+hfRise: lda #$00
+hfSg:   sta syNeg
+        lda dyv
+        cmp #$40
+        bcs hfStp               ; |dP| >= 64: the pixels, f = 0
+        asl
+        asl                     ; 4|dP|
+        ldx syNeg
+        beq hfPl
+        sec
+        sbc hfB
+        jmp hfN
+hfPl:   clc
+        adc hfB                 ; A = the step in quarter pixels, 0..255
+hfN:    ldx dxv
+        cpx #$40
+        bcc hfF2
+        cpx #$80
+        bcc hfF1
+        lsr                     ; f = 0: (mag + 2) >> 2, the rounding bit left in C by the second lsr
+        lsr
+        adc #$00
+        sta dyv
+        txa
+        lsr
+        lsr                     ; err = a * (dx >> 2)
+        jmp hfE
+hfF1:   lsr                     ; f = 1: (mag + 1) >> 1
+        adc #$00
+        sta dyv
+        txa
+        asl
+        sta dxv                 ; T = 2 dx
+        txa
+        lsr                     ; err = a * (dx >> 1)
+        jmp hfE
+hfStp:  lda dxv                 ; f = 0, N = |dP| (already in dyv), T = dx
+        lsr
+        lsr
+        jmp hfE
+hfF2:   sta dyv                 ; f = 2: N = the quarter pixels
+        txa
+        asl
+        asl
+        sta dxv                 ; T = 4 dx
+        txa                     ; err = a * dx
+hfE:    sta hfB                 ; the unit of the error term
+        ldx syNeg
+        beq hfA0
+        lda #$04
+        sec
+        sbc hfA                 ; falling: 4 - a
+        tax
+        jmp hfA1
+hfA0:   ldx hfA
+hfA1:   lda #$00
+        clc
+hfMl:   dex
+        bmi hfMd
+        adc hfB
+        bcc hfMl                ; (a * unit is under T: no carry, so always)
+hfMd:   ldx syNeg
+        beq hfSt
+        sbc #$00                ; falling: one less (C is clear: the loop's last adc, or the clc)
+hfSt:   sta errv
+        lda spanL
+        sta col
+;@@HFIS-END
+;@@OLDIS-BEGIN
 interpSpan:
         lda spanR
         sec
@@ -15739,6 +15967,7 @@ isErr:  lda dxv
         sta errv                ; err = width/2
         lda spanL
         sta col
+;@@OLDIS-END
         ; --- 8-bit fast path ---
         ; This loop sets 92% of all 160 colH values (only ~13 columns are actually marched),
         ; so it is worth spending every register on it: X = col, Y = hcur, A = err, and no
@@ -16167,6 +16396,65 @@ cidx:${PROFSUB ? '\n        jsr pfT11              ; ray: the DDA loop (after th
         ; half-row (HALFC, see hBuild: 2 = hCofT in half steps, k = hLogT + ceil((hCofT + C) / 2)).
         ; No remH >= 24 check: no level's map is big enough for a ray to get there (the build
         ; asserts it -- see hzBaseT).
+;@@HFHZ-BEGIN
+        ; ---- HFRAC (see hfBuild): the fold keeps the three bits below the row as m ----
+        ; A zone's shift s is 3, 4, 5, 6, 7: remL >> (s - 3) is 0, 1, 2, 3, 4 lsrs, m is its low three bits and the
+        ; row's own bits are the three lsrs after. Each zone enters the one chain of lsrs where its count starts.
+        ldx remH
+        lda remL
+        cpx #2
+        bcc hf0                 ; remH 0-1: no shift
+        cpx #4
+        bcc hf1                 ; remH 2-3: 1
+        cpx #8
+        bcc hf2                 ; remH 4-7: 2
+        cpx #16
+        bcc hf3                 ; remH 8-15: 3
+        lsr                     ; remH 16-23: 4
+hf3:    lsr
+hf2:    lsr
+hf1:    lsr
+hf0:    sta mT3                 ; remL >> (s - 3): m is its low three bits
+        lsr
+        lsr
+        lsr
+        ora hzBaseT,x
+        tax                     ; X = the row
+hzLg:   lda hLogT,x             ; the row's log distance, parked for pivOne
+        sta rcpT,y
+        lda mT3
+        and #$07                ; m
+        clc
+        adc hLfyT,x             ; + the row's eighths
+        adc hCofFT,y            ; + the column's: at most 21, so no carry
+        sta hfF
+        lsr
+        lsr
+        lsr                     ; the whole steps those carry
+        clc
+        adc hLogKT,x
+        adc hCofIT,y
+        tax                     ; X = k
+        lda hfF
+        and #$07                ; q
+        ora hDI8T,x             ; + 8 * (E4[k] - E4[k+1]): the table row
+        tay
+        lda hLoT,x
+        clc
+        adc hDqT,y              ; the quarter pixels, 3..21: rounded (+2) and biased
+        ldy col
+        sta hfF
+        and #$03
+        sta colHF,y             ; the quarter pixel below colH
+        lda hfF
+        lsr
+        lsr
+        clc
+        adc hHiT,x
+        sta colH,y
+        rts
+;@@HFHZ-END
+;@@OLDHZ-BEGIN
 ${HZ5 ? `        ; FIVE zones (HZ5), tested nearest first -- 70% of rays end within 2 cells, 89% within 4 -- and
         ; the shifts share one chain: 3 lsr from hz3, 4 from hz4, 5 from here. The last one leaves C =
         ; the bit just below the kept ones, as it always did.
@@ -16235,6 +16523,7 @@ hz7:    asl                     ; remH 16-23: >>7, the top bit rotated round (C 
         ora hzBaseT,x           ; rows 192-255: N set
         tax
         bmi hzLg                ; always`}
+;@@OLDHZ-END
 
 ; ---- sideMul: X * (A:Y) >> 8 -> A (= s2, flags set) : s1, 8x16 -> 16 unsigned, exact ----
 ; ---- sideMul24: the same entry, read as 24 bits: A (bits 16-23) : s1 (8-15) : plo (0-7) ----
@@ -24447,7 +24736,13 @@ bfsSdN: inx
         * = ${hx16(HTABLE)}
 hExpT:  ${chunk(HL.exp, 32).trim()}
 hLogT:  ${chunk(HL.log, 32).trim()}
-${SEAMLOG ? `s2At:   ${chunk(s2At8, 32).trim()}
+${HFRAC ? `hLogKT: ${chunk(HF.kI, 32).trim()}
+hLfyT:  ${chunk(HF.fy, 32).trim()}
+hHiT:   ${chunk(HF.eHi, 32).trim()}
+hLoT:   ${chunk(HF.eLo, 32).trim()}
+hDI8T:  ${chunk(HF.dI8, 32).trim()}
+hDqT:   ${chunk(HF.dq, 32).trim()}
+` : ''}${SEAMLOG ? `s2At:   ${chunk(s2At8, 32).trim()}
 s2C8D:  ${chunk(s2C8, 32).trim()}
 s2F8D:  ${chunk(s2F8, 32).trim()}
 s2LgM:  ${chunk(S2SH ? s2LgM.map(v => 4 * v) : s2LgM, 32).trim()}
@@ -27662,7 +27957,9 @@ pgNo:   rts
         * = ${hx16(RELOC + 0x1200)}
 ; S*log2(cos) per column, offset to be >= 0: the height lookup's add (see hBuild)
 hCofT:  !byte ${HL.cof.join(',')}
-        * = $98a0
+${HFRAC ? `hCofIT: !byte ${HF.cI.join(',')}
+hCofFT: !byte ${HF.cF.join(',')}
+` : ''}        * = $98a0
 
 ${(() => { const P = fRowPack(); return `fNT:    !byte ${P.N.join(',')}
 `; })()}        * = ${hx16(RELOC + 0x1300)}
@@ -30096,6 +30393,7 @@ for (const [A, a] of [['X', 'x'], ['Y', 'y']]) {
   if (!ls.slice(a, b).some(l => code(l) === 'rts')) throw new Error('castRay: no exit in cidx..sideMul -- the Y = col check has nothing to hold');
   for (let i = Math.min(x, y); i < b; i++) {
     const c = code(ls[i]);
+    if (HFRAC && c === 'tay') continue;   // HFRAC's lookup indexes its dq table with Y, and reloads col before any store or the rts
     if (/^(ldy|iny|dey|tay)\b/.test(c) && c !== 'ldy col') throw new Error(`castRay: "${c}" at line ${i + 1} changes Y after the hit -- the sweep takes Y = col from castRay`);
   }
 }
@@ -30228,6 +30526,7 @@ const ALIGNED_T = {
     // the high byte alone, and a relayout once put them at $975e -- every wall the height of one $5e
     // rows further down, "everything looked stretched vertically" -- the user.)
     hExpT: 256, hLogT: 256, hCofT: { within: NLOG },
+    ...(HFRAC ? { hLogKT: 256, hLfyT: 256, hHiT: 256, hLoT: 256, hDI8T: 256, hDqT: { within: HF.dq.length }, hCofIT: { within: NLOG }, hCofFT: { within: NLOG } } : {}),
     // (SEAMLOG's tables are not listed: everything here starts a page, and a crossing costs a lookup one
     // cycle -- the page starts cost the arena a kilobyte, measured.)
     // ---- THE ANGEL'S TWO DISTANCE MAPS MUST SHARE A LOW BYTE ----
@@ -30299,6 +30598,9 @@ writeFileSync('./build/iray.bufsizes.json', JSON.stringify(Object.fromEntries(
 // name engine symbols, where a level's TABLES may not (they are laid out before the engine is).
 // Sized now with every engine symbol a placeholder: absolute unless the source already gives it a
 // zero-page address. The real link can only shrink it (compaction promotes more to zero page).
+// HFRAC: castRay's fold and lookup are one of two blocks, marked in the source (hzLg is in both)
+asm = asm.replace(/^;@@(HFIS|OLDIS)-BEGIN\n([\s\S]*?)^;@@\1-END\n/gm, (_, nm, body) => (nm === 'HFIS') === HFSPAN ? body : '');
+asm = asm.replace(/^;@@(HFHZ|OLDHZ)-BEGIN\n([\s\S]*?)^;@@\1-END\n/gm, (_, nm, body) => (nm === 'HFHZ') === HFRAC ? body : '');
 const LX_SRC = {};          // feature -> its marked text
 asm = asm.replace(/^;@@LX-BEGIN (\w+)\n([\s\S]*?)^;@@LX-END\n/gm, (_, nm, body) => {
   LX_SRC[nm] = (LX_SRC[nm] ?? '') + body; return `; (level code '${nm}' cut here: see LX_SRC)\n`; });
