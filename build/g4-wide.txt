@@ -1,0 +1,114 @@
+        ; ---- WIDE SPANS (64 columns or more): the run-length Bresenham -- find where each pixel step lands and fill the runs between ----
+        ; The line is P(i) = PL +- floor((e0 + N i) / T), T = 4 dx, N the step in quarter pixels. The steps fall at i_k = ceil((k T - e0) / N):
+        ; the first from one division, then q or q + 1 columns apart (q, r = T divmod N; c, the overshoot, says which). A run of columns
+        ; with one pixel is a row of SHY stores: hfBlk, entered where the run's length starts it. N under 5 (at most one step) and a step
+        ; of 64 pixels or more take the split path; N = 0 is one run.
+hfWide: sta dyv                 ; N: the step in quarter pixels, 0..255
+        beq hfW0                ; level: the one run
+        cmp #$05
+        bcs hfW1
+        lda dxv
+        jmp hfSplit             ; 1..4: at most one step: the split path
+hfW0:   lda #$ff
+        sta hfA                 ; the run is all of it (clipped to the span)
+        bne hfWg                ; always
+hfW1:   ldx hfA                 ; aL
+        lda syNeg
+        bne hfWk                ; falling: k = aL
+        lda #$04
+        sec
+        sbc hfA
+        tax                     ; rising: k = 4 - aL
+hfWk:   lda #$00
+        sta col                 ; the high byte
+        clc
+hfWm:   dex
+        bmi hfWd
+        adc dxv
+        bcc hfWm
+        inc col
+        clc
+        bcc hfWm                ; always
+hfWd:   ldx syNeg
+        beq hfWe
+        clc
+        adc #$01                ; falling: + 1
+        bcc hfWe
+        inc col
+hfWe:   sta hfB                 ; T - e0 = k dx (+ 1), 10 bits in col:hfB
+        jsr hfDiv               ; hfB = its quotient, A = its remainder
+        beq hfWr0
+        eor #$ff
+        sec
+        adc dyv                 ; N - r1
+        sta errv                ; c1: the overshoot at the first step
+        lda hfB                 ; i1 = q1 + 1, so the first run is q1 columns
+        jmp hfWq
+hfWr0:  sta errv                ; r1 = 0: c1 = 0 (A is 0)
+        lda hfB
+        sec
+        sbc #$01                ; i1 = q1: the first run is q1 - 1 columns
+hfWq:   sta hfA
+        lda #$00
+        sta col
+        lda dxv
+        asl
+        rol col
+        asl
+        rol col
+        sta hfB                 ; T = 4 dx in col:hfB
+        jsr hfDiv
+        sta hfM                 ; r
+        lda hfB
+        sta hfF                 ; q
+hfWg:   lda syNeg
+        bne hfWgd
+        lda #<hfRu1
+        sta hfTj+1
+        lda #>hfRu1
+        sta hfTj+2
+        ldx spanL
+        inx
+        ldy hcur
+        lda hfA
+        jmp hfRu
+hfWgd:  lda #<hfRd1
+        sta hfTj+1
+        lda #>hfRd1
+        sta hfTj+2
+        ldx spanL
+        inx
+        ldy hcur
+        lda hfA
+        jmp hfRd
+; hfDiv: col:hfB (10 bits) / dyv (5..255), the quotient (under 128) in hfB and the remainder in A. 7 steps: the top bits start the remainder.
+hfDiv:  lda hfB
+        asl                     ; C = bit 7
+        sta hfB                 ; the low 7 bits, at 7..1
+        lda col
+        rol                     ; A = the dividend >> 7 (0..4)
+        ldx #$07
+hfDv1:  asl hfB                 ; the next bit out
+        rol                     ; into the remainder; C = it passed 8 bits
+        bcs hfDv2
+        cmp dyv
+        bcc hfDv3
+hfDv2:  sbc dyv                 ; (C = 1 both ways)
+        inc hfB                 ; a quotient bit (bit 0 is clear after the asl)
+hfDv3:  dex
+        bne hfDv1
+        rts
+${hfWideRun('u', 'iny')}
+${hfWideRun('d', 'dey')}
+; hfBlk: a row of 64 stores, columns 63 down to 0 from X; hfJ jumps in so that a chunk of them runs, then the tail moves X and the length on
+hfBlk:
+${[...Array(64)].map((_, j) => stoK(63 - j)).join('\n')}
+        txa
+        clc
+        adc col
+        tax                     ; X += the chunk
+        lda hfB
+        sec
+        sbc col
+        sta hfB                 ; the length left
+hfTj:   jmp hfRu1               ; PATCHED to the direction's loop

@@ -1,0 +1,36 @@
+${HFLIN ? `hzLg:   lda hLogT,x             ; the row's log distance, parked for pivOne
+        sta rcpT,y
+        ; ---- HFRAC=3 (see hfLinBuild): k in whole steps and a quarter, all in bytes ----
+        ldy hfF                 ; ix: y to an eighth, in its octave
+        cpx #32
+        bcs hlLt
+        lda hlTL,y              ; rows 0-31: k in quarters
+        bcc hlCs                ; always
+hlLt:   lda hlTH,y              ; the octave's curve in quarters of k, + a + 44
+hlCs:   ldy col
+        sec
+        sbc hlCofNT,y           ; - the column's cos: U, 0 or more
+        sta hfA
+        lsr
+        lsr
+        clc
+        adc hlKBT,x             ; + the row's whole steps: kI
+        tax
+        lda hfA
+        and #$03                ; kq
+        ora hlDI4T,x            ; + 4 * (E4[kI] - E4[kI+1]): the table row
+        tay
+        lda hLoT,x
+        clc
+        adc hlDqT,y             ; the quarter pixels, 3..21: rounded (+2) and biased
+        ldy col
+        sta hfF
+        and #$03
+        sta colHF,y             ; the quarter pixel below colH
+        lda hfF
+        lsr
+        lsr
+        clc
+        adc hHiT,x
+        sta colH,y
+        rts

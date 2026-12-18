@@ -1,0 +1,26 @@
+  1/80  2/80  3/80  4/80  5/80  6/80  7/80  8/80  9/80  10/80  11/80  12/80  13/80  14/80  15/80  16/80  17/80  18/80  19/80  20/80  21/80  22/80  23/80  24/80  25/80  26/80  27/80  28/80  29/80  30/80  31/80  32/80  33/80  34/80  35/80  36/80  37/80  38/80  39/80  40/80  41/80  42/80  43/80  44/80  45/80  46/80  47/80  48/80  49/80  50/80  51/80  52/80  53/80  54/80  55/80  56/80  57/80  58/80  59/80  60/80  61/80  62/80  63/80  64/80  65/80  66/80  67/80  68/80  69/80  70/80  71/80  72/80  73/80  74/80  75/80  76/80  77/80  78/80  79/80  80/80LEFT OUT  level=5 mode=walkf step=3 bench=80 px=0690 py=0770 pa=85 angfreeze=1: stood still (a bump)
+LEFT OUT  level=9 mode=walkf move=left step=2 bench=100 px=0570 py=0570 pa=be angfreeze=1 svfreeze=1 noshock=1: exit 1: TypeError: Cannot read properties of null (reading '1') |     at file:///D:/retro/lest-c64-rcp/tools/frames.mjs:95:62 |     at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+shimmer: main -> this tree, 38 paths (2 left out); returns within 8 frames, fewer is steadier
+
+              wall edges                 panel lines               seam jumps
+level 1         516 -> 484     -6.2%     3167 -> 3163    -0.1%     401 -> 401 
+level 2          92 -> 184   +100.0%     4301 -> 4298    -0.1%     355 -> 351 
+level 3         296 -> 198    -33.1%     1487 -> 1493    +0.4%     590 -> 586 
+level 4         888 -> 924     +4.1%      704 -> 679     -3.6%     465 -> 472 
+level 5           2 -> 18    +800.0%     5040 -> 5054    +0.3%     360 -> 360 
+level 6        1146 -> 1028   -10.3%     3052 -> 3048    -0.1%     392 -> 399 
+level 7         284 -> 474    +66.9%     3431 -> 3421    -0.3%     762 -> 754 
+level 8        1324 -> 880    -33.5%     3391 -> 3357    -1.0%     743 -> 746 
+level 9         574 -> 560     -2.4%      489 -> 493     +0.8%     423 -> 423 
+level 10       1051 -> 1197   +13.9%     2478 -> 2449    -1.2%     631 -> 625 
+
+walks          3820 -> 3818    -0.1%     6418 -> 6397    -0.3%    4348 -> 4320
+strafes left   2353 -> 2129    -9.5%    21122 -> 21058   -0.3%     774 -> 797 
+strafes right      0 -> 0         n/a        0 -> 0         n/a       0 -> 0   
+
+half A         2604 -> 2584    -0.8%    14308 -> 14267   -0.3%    2307 -> 2313
+half B (held out)   3569 -> 3363    -5.8%    13232 -> 13188   -0.3%    2815 -> 2804
+ALL            6173 -> 5947    -3.7%    27540 -> 27455   -0.3%    5122 -> 5117
+
+paths steadier / worse by 5%+:  wall edges 12 / 12    panel lines 4 / 2
+WALL EDGES MIXED: the halves or the path counts disagree -- no clear change

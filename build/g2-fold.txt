@@ -1,0 +1,24 @@
+        ; ---- HFRAC=3 (see hfLinBuild): the fold keeps the two bits below the row's: ix = 4 (y mod 32) + them ----
+        ; A zone's shift s is 3..7: remL >> (s - 2) is 1..5 lsrs, each zone entering the one chain where its count starts.
+        ldx remH
+        lda remL
+        cpx #2
+        bcc hf1                 ; remH 0-1: 1
+        cpx #4
+        bcc hf2                 ; remH 2-3: 2
+        cpx #8
+        bcc hf3                 ; remH 4-7: 3
+        cpx #16
+        bcc hf4                 ; remH 8-15: 4
+        lsr                     ; remH 16-23: 5
+hf4:    lsr
+hf3:    lsr
+hf2:    lsr
+hf1:    lsr
+        ora hlIxBT,x            ; + the zone's bits of y above the kept ones, and bit 7 from row 32 up
+        sta hfF                 ; ix
+        and #$7f
+        lsr
+        lsr                     ; the row's own bits
+        ora hzBaseT,x           ; (the base's bits are in ix already: no harm)
+        tax                     ; X = the row

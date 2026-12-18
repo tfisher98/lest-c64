@@ -1,0 +1,49 @@
+// HFRAC span, wide runs (dx >= 64): the run loop for one direction. A = the run's length (0..255), X = its first column, Y = its pixel;
+// the runs are filled by hfBlk (64 SHY stores, entered so that exactly a chunk of them runs) and the next run's length is q or q + 1
+// (see build/runfill.mjs for the arithmetic, checked against the exact line over every width, fraction and step).
+const hfWideRun = (d, step) => `hfR${d}:  sta hfB                 ; the run's length, 0..255
+hfR${d}1: txa
+        eor #$ff
+        sec
+        adc spanR               ; the columns left (spanR - X)
+        cmp hfB
+        bcs hfR${d}2
+        sta hfB                 ; the run takes what is left
+hfR${d}2: lda hfB
+        beq hfR${d}N            ; (the first run may be empty)
+        cmp #$41
+        bcc hfR${d}3
+        lda #$40                ; at most 64 columns a go
+hfR${d}3: sta col               ; this chunk
+        asl
+        clc
+        adc col                 ; 3 bytes a store
+        sta hfA
+        lda #<(hfBlk+192)       ; enter hfBlk so that exactly the chunk's stores run (they end at hfBlk+192)
+        sec
+        sbc hfA
+        sta hfJ${d}+1
+        lda #>(hfBlk+192)
+        sbc #$00
+        sta hfJ${d}+2
+hfJ${d}:  jmp hfBlk             ; PATCHED to the chunk's entry
+hfR${d}N: cpx spanR
+        bcc hfR${d}4
+        jmp isRt                ; done: the exit (it may be pointed at hfDone)
+hfR${d}4: ${step}               ; the next pixel
+        lda errv
+        cmp hfM
+        bcs hfR${d}5
+        sec
+        sbc hfM
+        clc
+        adc dyv
+        sta errv                ; c + N - r
+        lda hfF
+        clc
+        adc #$01                ; q + 1
+        jmp hfR${d}
+hfR${d}5: sbc hfM               ; c - r (C is set)
+        sta errv
+        lda hfF                 ; q
+        jmp hfR${d}`;

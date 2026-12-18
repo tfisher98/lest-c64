@@ -1,0 +1,25 @@
+const hfLinBuild = shift => {
+  const S = 40, cofN = hCos.map(v => Math.round(4 * S * Math.log2(1 / v)));
+  const A4 = 85;                                   // a = 21.25 steps: 4 * (S * (5 - H_SAT) - 40), whole steps in KB, the quarter in T
+  const th = ix => { const u = (ix + .5) / 128; return 160 * u + 160 * (Math.log2(1 + u) - u); };
+  // T: ix below 128 is the first cell (rows 0-31: k of y = (ix + .5) / 4), from 128 the octave's curve at ix - 128 (a quarter of a row)
+  const T = [...Array(256)].map((_, i) => i < 128 ? Math.max(41, Math.min(255, Math.round(4 * S * (Math.log2((i + .5) / 4) - H_SAT))))
+    : Math.round(th(i - 128) + shift) + (A4 & 3) + 44);
+  const KB = [...Array(HROWS)].map((_, y) => y < 32 ? 0 : 40 * (y >> 5) + (A4 >> 2) - 11);
+  const ixb = [...Array(24)].map((_, H) => ((HZBASE[H] & 31) << 2) | (H >= 1 ? 128 : 0));
+  const E4 = [...Array(260)].map((_, k) => Math.round(4 * Math.min(254, 254 * 2 ** (-k / S))));
+  const DI = E4.map((v, k) => v - (E4[k + 1] ?? v));
+  const NDI = Math.max(...DI) + 1;
+  const dq = [...Array(NDI * 4)].map((_, i) => 18 - Math.round((i >> 2) * (i & 3) / 4));
+  const eHi = E4.slice(0, 256).map(v => Math.max(0, (v >> 2) - 4)), eLo = E4.slice(0, 256).map(v => v & 3), di4 = DI.slice(0, 256).map(d => 4 * d);
+  return { S, cofN, T, KB, ixb, eHi, eLo, di4, dq,
+    // what castRay does, for a distance and a column: { px, a } = colH, colHF
+    look: (d, c) => {
+      const H = d >> 8, Lo = d & 255, sh = HZSHIFT(H), ix = (Lo >> (sh - 2)) | ixb[H], y = HZBASE[H] | ((ix & 127) >> 2);
+      const U = T[ix] - cofN[c];
+      if (U < 0) return { err: 'U ' + U };
+      const kI = KB[y] + (U >> 2); if (kI > 255) return { err: 'kI ' + kI };
+      const A = eLo[kI] + dq[di4[kI] | (U & 3)]; return { kI, px: eHi[kI] + (A >> 2), a: A & 3 };
+    } };
+};
+// the table's shift (a sub-quarter nudge) set so the SIGNED height error is zero, log-uniform over h 6..100 as the sweep measured it

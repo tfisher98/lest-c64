@@ -1,0 +1,8 @@
+${HFLIN ? `hlIxBT: ${chunk(HFL.ixb, 32).trim()}
+hlKBT:  ${chunk(HFL.KB, 32).trim()}
+hlTL:   ${chunk(HFL.TL, 32).trim()}
+hlTH:   ${chunk(HFL.TH, 32).trim()}
+hHiT:   ${chunk(HFL.eHi, 32).trim()}
+hLoT:   ${chunk(HFL.eLo, 32).trim()}
+hlDI4T: ${chunk(HFL.di4, 32).trim()}
+hlDqT:  ${chunk(HFL.dq, 32).trim()}

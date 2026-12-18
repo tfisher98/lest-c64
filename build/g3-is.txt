@@ -1,0 +1,188 @@
+;@@HFIS-BEGIN
+        ; ---- SPLITTING: a span of 64 columns or more is two spans (each half a quarter-pixel line the byte loop can hold) ----
+        ; The midpoint's height is (VL + VR) >> 1 in quarter pixels (V = 4P + a = h4 + 2), put into colH/colHF at the mid column --
+        ; the left half stops before it and the right half starts from it. A column off-centre when the width is odd, which is half
+        ; a column's rise on a span this wide. The right end waits on the stack; hfDone runs it when the left half is done.
+        ; The pieces need to come back here when they are done, and a span that is not split must not pay for that: so the FIRST
+        ; split of a span points interpSpan's exits (${HFSITES.join(', ')}: each a jmp seamSpan) at hfDone, saves the whole span,
+        ; and hfOut puts the exits and the span back. (Self-describing: the exits point at hfDone or they do not. Nothing to
+        ; initialise, nothing to do per span that is not split.)
+hfSplit: tay                    ; the width
+        lda isRt+1
+        cmp #<hfDone
+        beq hfSp1               ; this span is being split already: the exits are pointed
+        lda #$00
+        sta hfCnt
+        lda spanL
+        sta hfSL
+        lda spanR
+        sta hfSR
+        lda #<hfDone
+${HFSITES.map(s => `        sta ${s}+1\n`).join('')}        lda #>hfDone
+${HFSITES.map(s => `        sta ${s}+2\n`).join('')}hfSp1:  tya
+        lsr                     ; A = the width: half of it
+        clc
+        adc spanL
+        sta hfM                 ; the mid column
+        lda spanR
+        pha
+        inc hfCnt
+        ldx spanL
+        lda colH,x
+        ldx spanR
+        clc
+        adc colH,x              ; PL + PR: 9 bits, the ninth in C
+        ror                     ; C = its low bit
+        sta hfB                 ; (PL + PR) >> 1
+        lda #$00
+        rol
+        asl
+        sta hfF                 ; 2 * the low bit
+        ldx spanL
+        lda colHF,x
+        ldx spanR
+        clc
+        adc colHF,x
+        lsr                     ; (aL + aR) >> 1
+        clc
+        adc hfF                 ; t, 0..5: the quarter pixels the two halves carry to the midpoint
+        sta hfF
+        lsr
+        lsr
+        clc
+        adc hfB                 ; the midpoint's pixel
+        ldx hfM
+        sta colH,x
+        lda hfF
+        and #$03
+        sta colHF,x
+        stx spanR               ; the left half: [spanL, mid]
+        jmp isSub
+hfDone: lda hfCnt                ; a piece is done
+        beq hfOut
+        dec hfCnt
+        lda spanR               ; the right half: [mid, the pushed end]
+        sta spanL
+        pla
+        sta spanR
+        jmp isSub
+hfOut:  lda hfSL                ; all done: the span as it came in, for seamSpan
+        sta spanL
+        lda hfSR
+        sta spanR
+        lda #<seamSpan          ; and the exits as they were
+${HFSITES.map(s => `        sta ${s}+1\n`).join('')}        lda #>seamSpan
+${HFSITES.map(s => `        sta ${s}+2\n`).join('')}        jmp seamSpan
+interpSpan:
+isSub:
+        ; HFRAC: the span runs between two heights known to a quarter pixel: P (colH, the pixel drawn, rounded) and a
+        ; (colHF), so h4 + 2 = 4P + a. The line is  P + floor((a*dx + N*i) / T)  with the error term starting at
+        ; a*T/4 and gaining N a column, T = 4 dx and N = the height step in quarter pixels (4|dP| +- da: 4 dP + da rising,
+        ; 4 |dP| - da falling). A span is under 64 wide here (hfSplit took the rest), so T fits a byte; a step of 64 pixels
+        ; or more is its whole pixels (N = |dP|, T = dx). A falling line is the mirror: its error starts at T - 1 - a*dx.
+        lda spanR
+        sec
+        sbc spanL
+        sta dxv                 ; width (>=1)
+        cmp #$02
+        bcc isRt                ; no interior columns
+        cmp #$40
+        bcs hfSplit             ; 64 or wider: two pieces
+        ldx spanL
+        lda colH,x
+        sta hcur                ; P of the left end
+        lda colHF,x
+        sta hfA                 ; its a
+        ldx spanR
+        lda colHF,x
+        sec
+        sbc hfA
+        sta hfB                 ; da = a(R) - a(L), -3..3
+        lda colH,x
+        sec
+        sbc hcur                ; dP: C = no borrow (rising or level)
+        bcs hfUp
+        eor #$ff
+        clc
+        adc #$01                ; |dP|, falling
+        ldx #$01
+        stx syNeg
+        cmp #$40
+        bcs hfStp               ; |dP| >= 64: the pixels
+        asl
+        asl                     ; 4|dP|
+        sec
+        sbc hfB                 ; - da: the step in quarter pixels
+hfDn:   sta dyv
+        lda dxv
+        sta hfB                 ; the unit of the error term: dx
+        asl
+        asl
+        sta dxv                 ; T = 4 dx
+        clc
+        sbc #$00                ; T - 1 (C is clear: the sbc takes one more)
+        ldx hfA
+        beq hfSt
+        sec
+hfMs:   sbc hfB                 ; - a * dx (never below 0: a < 4)
+        dex
+        bne hfMs
+        beq hfSt                ; always
+hfUp:   beq hfLv                ; level at the pixel: the quarter pixels say which way
+hfUp2:  ldx #$00
+        stx syNeg
+        cmp #$40
+        bcs hfStp               ; |dP| >= 64: the pixels
+        asl
+        asl                     ; 4 dP
+        clc
+        adc hfB                 ; + da: the step in quarter pixels, 0..255
+hfRn:   sta dyv
+        lda dxv
+        sta hfB                 ; the unit of the error term: dx
+        asl
+        asl
+        sta dxv                 ; T = 4 dx
+        lda #$00
+        ldx hfA
+        beq hfSt
+        clc
+hfMa:   adc hfB                 ; a * dx (under T: no carry)
+        dex
+        bne hfMa
+        beq hfSt                ; always
+hfLv:   ldx #$00
+        stx syNeg
+        lda hfB
+        bpl hfRn                ; da >= 0: rising by da quarter pixels
+        inc syNeg
+        eor #$ff
+        clc
+        adc #$01                ; falling by -da
+        jmp hfDn
+hfStp:  sta dyv                 ; f = 0: N = |dP|, T = dx, the unit dx >> 2
+        lda dxv
+        lsr
+        lsr
+        sta hfB
+        ldx syNeg
+        beq hfS0
+        lda #$04
+        sec
+        sbc hfA                 ; falling: 4 - a
+        tax
+        jmp hfS1
+hfS0:   ldx hfA
+hfS1:   lda #$00
+        clc
+hfMl:   dex
+        bmi hfMd
+        adc hfB
+        bcc hfMl                ; (a * unit is under T: no carry, so always)
+hfMd:   ldx syNeg
+        beq hfSt
+        sbc #$00                ; falling: one less (C is clear: the loop's last adc, or the clc)
+hfSt:   sta errv
+        lda spanL
+        sta col
+;@@HFIS-END

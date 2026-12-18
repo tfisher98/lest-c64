@@ -1,0 +1,37 @@
+  1/240  2/240  3/240  4/240  5/240  6/240  7/240  8/240  9/240  10/240  11/240  12/240  13/240  14/240  15/240  16/240  17/240  18/240  19/240  20/240  21/240  22/240  23/240  24/240  25/240  26/240  27/240  28/240  29/240  30/240  31/240  32/240  33/240  34/240  35/240  36/240  37/240  38/240  39/240  40/240  41/240  42/240  43/240  44/240  45/240  46/240  47/240  48/240  49/240  50/240  51/240  52/240  53/240  54/240  55/240  56/240  57/240  58/240  59/240  60/240  61/240  62/240  63/240  64/240  65/240  66/240  67/240  68/240  69/240  70/240  71/240  72/240  73/240  74/240  75/240  76/240  77/240  78/240  79/240  80/240  81/240  82/240  83/240  84/240  85/240  86/240  87/240  88/240  89/240  90/240  91/240  92/240  93/240  94/240  95/240  96/240  97/240  98/240  99/240  100/240  101/240  102/240  103/240  104/240  105/240  106/240  107/240  108/240  109/240  110/240  111/240  112/240  113/240  114/240  115/240  116/240  117/240  118/240  119/240  120/240  121/240  122/240  123/240  124/240  125/240  126/240  127/240  128/240  129/240  130/240  131/240  132/240  133/240  134/240  135/240  136/240  137/240  138/240  139/240  140/240  141/240  142/240  143/240  144/240  145/240  146/240  147/240  148/240  149/240  150/240  151/240  152/240  153/240  154/240  155/240  156/240  157/240  158/240  159/240  160/240  161/240  162/240  163/240  164/240  165/240  166/240  167/240  168/240  169/240  170/240  171/240  172/240  173/240  174/240  175/240  176/240  177/240  178/240  179/240  180/240  181/240  182/240  183/240  184/240  185/240  186/240  187/240  188/240  189/240  190/240  191/240  192/240  193/240  194/240  195/240  196/240  197/240  198/240  199/240  200/240  201/240  202/240  203/240  204/240  205/240  206/240  207/240  208/240  209/240  210/240  211/240  212/240  213/240  214/240  215/240  216/240  217/240  218/240  219/240  220/240  221/240  222/240  223/240  224/240  225/240  226/240  227/240  228/240  229/240  230/240  231/240  232/240  233/240  234/240  235/240  236/240  237/240  238/240  239/240  240/240LEFT OUT  level=1 mode=walkf move=right step=2 bench=100 px=0490 py=0880 pa=7c angfreeze=1:     at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+LEFT OUT  level=5 mode=walkf step=3 bench=80 px=01c0 py=0830 pa=01 angfreeze=1:     at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+LEFT OUT  level=5 mode=walkf step=3 bench=80 px=0b60 py=0660 pa=c2 angfreeze=1:     at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+LEFT OUT  level=5 mode=walkf move=left step=2 bench=100 px=02c0 py=0480 pa=3f angfreeze=1: stood still (a bump)
+LEFT OUT  level=7 mode=walkf step=3 bench=80 px=0180 py=09b0 pa=be angfreeze=1:     at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+LEFT OUT  level=8 mode=walkf move=left step=2 bench=100 px=0870 py=0320 pa=80 angfreeze=1: stood still (a bump)
+LEFT OUT  level=8 mode=walkf move=right step=2 bench=100 px=0390 py=0990 pa=bf angfreeze=1: stood still (a bump)
+LEFT OUT  level=8 mode=walkf move=left step=2 bench=100 px=0ce0 py=0170 pa=40 angfreeze=1: stood still (a bump)
+LEFT OUT  level=8 mode=walkf move=right step=2 bench=100 px=0cb0 py=0550 pa=3c angfreeze=1:     at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+LEFT OUT  level=8 mode=walkf move=right step=2 bench=100 px=0e80 py=0980 pa=7f angfreeze=1: stood still (a bump)
+LEFT OUT  level=9 mode=walkf step=3 bench=80 px=0c30 py=08a0 pa=b7 angfreeze=1 svfreeze=1 noshock=1:     at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+LEFT OUT  level=10 mode=walkf move=left step=2 bench=100 px=0380 py=05d0 pa=3c angfreeze=1:     at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+LEFT OUT  level=10 mode=walkf step=3 bench=80 px=0570 py=05c0 pa=41 angfreeze=1:     at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+shimmer: main -> this tree, 107 paths (13 left out); returns within 8 frames, fewer is steadier
+
+              wall edges                 panel lines               seam jumps
+level 1        1506 -> 897    -40.4%     7531 -> 7499    -0.4%    1592 -> 1588
+level 2        2088 -> 1186   -43.2%     4533 -> 4567    +0.8%    3498 -> 3497
+level 3        2136 -> 1024   -52.1%     5796 -> 5802    +0.1%    2685 -> 2695
+level 4        2694 -> 1076   -60.1%     3350 -> 3344    -0.2%    1472 -> 1458
+level 5         928 -> 950     +2.4%     7304 -> 7318    +0.2%    1133 -> 1137
+level 6        2686 -> 1536   -42.8%    14428 -> 14510   +0.6%     997 -> 963 
+level 7        2310 -> 2100    -9.1%    12271 -> 12280   +0.1%     978 -> 971 
+level 8        1060 -> 962     -9.2%     6202 -> 6184    -0.3%    1228 -> 1227
+level 9        1680 -> 826    -50.8%     1740 -> 1760    +1.1%    2766 -> 2771
+level 10       1228 -> 1094   -10.9%     9216 -> 9340    +1.3%    1534 -> 1529
+
+walks          7985 -> 5880   -26.4%    13300 -> 13275   -0.2%    7410 -> 7434
+strafes left   5972 -> 3170   -46.9%    27887 -> 28041   +0.6%    5179 -> 5136
+strafes right   4359 -> 2601   -40.3%    31184 -> 31288   +0.3%    5294 -> 5266
+
+half A         9951 -> 6530   -34.4%    37785 -> 37915   +0.3%    8617 -> 8602
+half B (held out)   8365 -> 5121   -38.8%    34586 -> 34689   +0.3%    9266 -> 9234
+ALL           18316 -> 11651  -36.4%    72371 -> 72604   +0.3%    17883 -> 17836
+
+paths steadier / worse by 5%+:  wall edges 73 / 18    panel lines 10 / 11
+WALL EDGES STEADIER: both halves, and more paths steadier than worse
