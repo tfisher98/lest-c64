@@ -1,0 +1,39 @@
+  1/240  2/240  3/240  4/240  5/240  6/240  7/240  8/240  9/240  10/240  11/240  12/240  13/240  14/240  15/240  16/240  17/240  18/240  19/240  20/240  21/240  22/240  23/240  24/240  25/240  26/240  27/240  28/240  29/240  30/240  31/240  32/240  33/240  34/240  35/240  36/240  37/240  38/240  39/240  40/240  41/240  42/240  43/240  44/240  45/240  46/240  47/240  48/240  49/240  50/240  51/240  52/240  53/240  54/240  55/240  56/240  57/240  58/240  59/240  60/240  61/240  62/240  63/240  64/240  65/240  66/240  67/240  68/240  69/240  70/240  71/240  72/240  73/240  74/240  75/240  76/240  77/240  78/240  79/240  80/240  81/240  82/240  83/240  84/240  85/240  86/240  87/240  88/240  89/240  90/240  91/240  92/240  93/240  94/240  95/240  96/240  97/240  98/240  99/240  100/240  101/240  102/240  103/240  104/240  105/240  106/240  107/240  108/240  109/240  110/240  111/240  112/240  113/240  114/240  115/240  116/240  117/240  118/240  119/240  120/240  121/240  122/240  123/240  124/240  125/240  126/240  127/240  128/240  129/240  130/240  131/240  132/240  133/240  134/240  135/240  136/240  137/240  138/240  139/240  140/240  141/240  142/240  143/240  144/240  145/240  146/240  147/240  148/240  149/240  150/240  151/240  152/240  153/240  154/240  155/240  156/240  157/240  158/240  159/240  160/240  161/240  162/240  163/240  164/240  165/240  166/240  167/240  168/240  169/240  170/240  171/240  172/240  173/240  174/240  175/240  176/240  177/240  178/240  179/240  180/240  181/240  182/240  183/240  184/240  185/240  186/240  187/240  188/240  189/240  190/240  191/240  192/240  193/240  194/240  195/240  196/240  197/240  198/240  199/240  200/240  201/240  202/240  203/240  204/240  205/240  206/240  207/240  208/240  209/240  210/240  211/240  212/240  213/240  214/240  215/240  216/240  217/240  218/240  219/240  220/240  221/240  222/240  223/240  224/240  225/240  226/240  227/240  228/240  229/240  230/240  231/240  232/240  233/240  234/240  235/240  236/240  237/240  238/240  239/240  240/240LEFT OUT  level=1 mode=walkf step=3 bench=80 px=02a0 py=03f0 pa=42 angfreeze=1: monitor reply to "m BASEHI" did not match /:[0-9a-f]{4}\s+([0-9a-f]{2})/i: "(C:$23fd) "
+LEFT OUT  level=2 mode=walkf step=3 bench=80 px=0c60 py=0960 pa=c2 angfreeze=1: monitor reply to "m BASEHI" did not match /:[0-9a-f]{4}\s+([0-9a-f]{2})/i: "(C:$23fd) "
+LEFT OUT  level=3 mode=walkf move=left step=2 bench=100 px=02b0 py=0810 pa=6a angfreeze=1: monitor reply to "m BASEHI" did not match /:[0-9a-f]{4}\s+([0-9a-f]{2})/i: "(C:$23fd) "
+LEFT OUT  level=3 mode=walkf move=right step=2 bench=100 px=0840 py=02e0 pa=d6 angfreeze=1: monitor reply to "m BASEHI" did not match /:[0-9a-f]{4}\s+([0-9a-f]{2})/i: "(C:$2415) "
+LEFT OUT  level=4 mode=walkf step=3 bench=80 px=0800 py=0890 pa=9d angfreeze=1: monitor reply to "m BASEHI" did not match /:[0-9a-f]{4}\s+([0-9a-f]{2})/i: "(C:$23fb) "
+LEFT OUT  level=4 mode=walkf move=left step=2 bench=100 px=0590 py=0760 pa=03 angfreeze=1: monitor reply to "m BASEHI" did not match /:[0-9a-f]{4}\s+([0-9a-f]{2})/i: "(C:$23fd) "
+LEFT OUT  level=5 mode=walkf move=left step=2 bench=100 px=02c0 py=0480 pa=3f angfreeze=1: stood still (a bump)
+LEFT OUT  level=7 mode=walkf move=right step=2 bench=100 px=0180 py=0a40 pa=82 angfreeze=1: monitor reply to "m BASEHI" did not match /:[0-9a-f]{4}\s+([0-9a-f]{2})/i: "(C:$2410) "
+LEFT OUT  level=8 mode=walkf move=left step=2 bench=100 px=0870 py=0320 pa=80 angfreeze=1: stood still (a bump)
+LEFT OUT  level=8 mode=walkf move=right step=2 bench=100 px=0390 py=0990 pa=bf angfreeze=1: stood still (a bump)
+LEFT OUT  level=8 mode=walkf move=right step=2 bench=100 px=0f80 py=0980 pa=43 angfreeze=1: monitor reply to "m BASEHI" did not match /:[0-9a-f]{4}\s+([0-9a-f]{2})/i: "(C:$23df) "
+LEFT OUT  level=8 mode=walkf move=left step=2 bench=100 px=0ce0 py=0170 pa=40 angfreeze=1: monitor reply to "m BASEHI" did not match /:[0-9a-f]{4}\s+([0-9a-f]{2})/i: "(C:$23df) "
+LEFT OUT  level=8 mode=walkf move=left step=2 bench=100 px=0920 py=0970 pa=3c angfreeze=1: monitor reply to "m BASEHI" did not match /:[0-9a-f]{4}\s+([0-9a-f]{2})/i: "(C:$23dd) "
+LEFT OUT  level=8 mode=walkf move=right step=2 bench=100 px=0e80 py=0980 pa=7f angfreeze=1: monitor reply to "m BASEHI" did not match /:[0-9a-f]{4}\s+([0-9a-f]{2})/i: "(C:$1f30) "
+LEFT OUT  level=9 mode=walkf move=right step=2 bench=100 px=0b60 py=0580 pa=00 angfreeze=1 svfreeze=1 noshock=1: monitor reply to "m BASEHI" did not match /:[0-9a-f]{4}\s+([0-9a-f]{2})/i: "(C:$6a7e) "
+shimmer: main -> this tree, 105 paths (15 left out); returns within 8 frames, fewer is steadier
+
+              wall edges                 panel lines               seam jumps
+level 1        1362 -> 505    -62.9%     7192 -> 7154    -0.5%    1659 -> 1654
+level 2        1746 -> 698    -60.0%     3597 -> 3633    +1.0%    3140 -> 3168
+level 3        1800 -> 336    -81.3%     5658 -> 5632    -0.5%    1763 -> 1770
+level 4        2330 -> 856    -63.3%     3248 -> 3242    -0.2%    1069 -> 1055
+level 5        1752 -> 618    -64.7%     8284 -> 8312    +0.3%    1564 -> 1567
+level 6        2686 -> 1210   -55.0%    14428 -> 14528   +0.7%     997 -> 959 
+level 7        2502 -> 1530   -38.8%    11141 -> 11176   +0.3%    1323 -> 1315
+level 8        1092 -> 440    -59.7%     4947 -> 4939    -0.2%    1228 -> 1221
+level 9        1652 -> 720    -56.4%     1988 -> 2025    +1.9%    2650 -> 2657
+level 10       1818 -> 1180   -35.1%    10620 -> 10764   +1.4%    1809 -> 1805
+
+walks          8657 -> 2698   -68.8%    14492 -> 14549   +0.4%    8040 -> 8045
+strafes left   5844 -> 2884   -50.7%    26357 -> 26517   +0.6%    4526 -> 4490
+strafes right   4239 -> 2511   -40.8%    30254 -> 30339   +0.3%    4636 -> 4636
+
+half A        10119 -> 4284   -57.7%    39861 -> 40018   +0.4%    8202 -> 8179
+half B (held out)   8621 -> 3809   -55.8%    31242 -> 31387   +0.5%    9000 -> 8992
+ALL           18740 -> 8093   -56.8%    71103 -> 71405   +0.4%    17202 -> 17171
+
+paths steadier / worse by 5%+:  wall edges 79 / 15    panel lines 9 / 10
+WALL EDGES STEADIER: both halves, and more paths steadier than worse

@@ -3289,6 +3289,33 @@ for (let r = 0; r < 4; r++) for (let s = 0; s < 4; s++) for (let f = 0; f < 4; f
   HP.pat.push(mask);
 }
 const stoK = k => { const c = HFPC ? 'colHs' : 'colH'; return `        !byte $9c,<${c}+${k},>${c}+${k}   ; = "sty ${c}+${k},x" (SHY, undocumented -- see STY_COLH_X)`; };
+// HFPC's vanishing columns: vb = round(column of the ray parallel to the wall) + 48, by theta = the wall's angle - the view's, in
+// quarter units, as a signed byte (-128..127: within 45 degrees, columns -42..201); the index is theta & 255
+const VPTAB = [...Array(256)].map((_, u) => { const th = u < 128 ? u : u - 256, col = CTR + Math.tan(th / 1024 * 2 * Math.PI) / TANHALF * CTR; return Math.max(1, Math.min(255, Math.round(col) + 48)); });
+// HFPC's LEFT-going cascade (the line falls from the high end at R, leftward). Its error is kept as u = dx - 1 - err, counted DOWN:
+// "sbc #step" and a BORROW is a pixel step (u - step < 0), so there is no compare against dx, no 9th bit, and no second cascade; the step's
+// "adc dxv" brings u back (carry clear there, from the borrow) and loops while it is still short. Carry is SET all through the fast path
+// (a non-borrowing sbc leaves it set), and the group's bottom test -- X > the last column, "cpx; bcs" -- leaves it set, so no clc/sec anywhere.
+const iscLoopL = () => {
+  const fast = k => `isYa${k}:  sbc #$00                ; PATCHED to this column's step, n or n + 1: a BORROW is a pixel step
+        bcc issa${k}            ; a step: out of line
+iswa${k}:
+        !byte $9c,<colHs+${4 - k},>colHs+${4 - k}   ; = "sty colHs+${4 - k},x" (SHY, undocumented -- see STY_COLH_X): the column X - ${k}`;
+  const slow = k => `issa${k}:  adc dxv                 ; (carry clear, from the borrow) u += dx: a pixel
+        dey
+        bcc issa${k}            ; still short of 0: another
+        bcs iswa${k}            ; always (carry set)`;
+  return `isFTa:
+${[1, 2, 3, 4].map(fast).join('\n')}
+        dex
+        dex
+        dex
+        dex                     ; past the group's four columns (stored at colH-1..-4,x)
+isCFa:  cpx #$00                ; PATCHED to the bound: more groups? (carry set: as the sbc's need)
+        bcs isFTa
+        ${IS_EXIT()}            ; the last group is whole: the end of the span
+${[1, 2, 3, 4].map(slow).join('\n')}`;
+};
 const iscLoop = (d, step, tail) => {
   // The fast cascade's dyv and dxv are IMMEDIATES, patched once a span (isLim): 2 cycles a
   // column less than the zero-page reads, for ~38 cycles a span. The slow cascade and the 9th-bit
@@ -11870,18 +11897,16 @@ mT3     = $d2                   ; HFRAC: castRay's remL shifted to its row's bit
 hfF     = $d3
 hfA     = $d4                   ; HFRAC, interpSpan: the span's start fraction, the height step's high byte, the sign
 hfB     = $d5
-${HFPC ? `hpD     = $d6                   ; HFPC (interpSpan's setup; no split, so the split's cells are free): |dP|, the step's quarter bits, the error's
-hpF     = $d7
-hpS     = $d8
-hpM     = $d9                   ;   m (a or 4 - a), dx >> 2, the entry's slot, the carry mask, n
-hpQ     = $da
-hpR     = $db
-hpNn    = $dd
-hpU     = $de
+${HFPC ? `hpN     = $d6                   ; HFPC (interpSpan's setup; no split, so the split's cells are free): the line's step, whole pixels (n)
+hpF     = $d7                   ;   and its quarter bits
+hpB     = $d8                   ;   the bottoms' bound (and a temporary)
+hpV     = $d9                   ;   this span's vanishing column + 48 (0: none in reach)
+vpA     = $da                   ;   the FRAME's: the vanishing column + 48 of the faces whose runPFT bit 6 is clear (0: none in reach)
+hpR     = $db                   ;   r: the first group's columns, less one
+vpB     = $dd                   ;   ... and of the faces whose bit 6 is set
 hpc2    = $df                   ;   the slow cascade's adc operands for slots 2..4 (slot 1's is dyv)
 hpc3    = $e7
 hpc4    = $e8
-hpPtr   = $e9                   ;   the entry (2 bytes: $e9, $ea)
 ` : `hfCnt   = $d6                   ; HFRAC=2, interpSpan: the right ends pushed and not yet interpolated
 hfSL    = $d7                   ;   the span as it came in (the pieces change spanL/spanR; seamSpan wants the whole)
 hfSR    = $d8
@@ -12360,6 +12385,31 @@ ${SEAMLOG ? `        asl tmp                 ; SEAMLOG: the view in EIGHTH units
         lda paqH
         rol
         sta s2VH
+` : ''}${HFPC ? `        ; ---- HFPC: the faces' vanishing columns, once a frame (see interpSpan's header) ----
+        ; theta = wall angle - paq (quarter units, mod 512) of the ray PARALLEL to the wall: the y-plane faces' is -paq, the x-plane's is
+        ; 256 - paq. Only one of the two can be within 45 degrees: u = (-paq) & 511, its low byte uL indexes vpT (as a signed byte,
+        ; -128..127), and bit 8 of u says which: it matches uL's bit 7 for the y-plane walls, differs for the x-plane's.
+        sec
+        lda #$00
+        sbc paqL
+        tax                     ; X = uL
+        lda #$00
+        sbc paqH                ; bit 0: bit 8 of -paq
+        lsr                     ; C = it
+        txa
+        rol                     ; C = bit 7 of uL; A bit 0 = bit 8 of u
+        and #$01
+        adc #$00                ; 0, 2: they agree (the y-plane walls); 1: they differ
+        lsr                     ; C = they differ
+        lda vpT,x
+        ldx #$00
+        bcs hpVx
+        stx vpA                 ; the x-plane faces have none
+        sta vpB
+        beq hpVd                ; always (Z from the ldx #$00)
+hpVx:   sta vpA
+        stx vpB
+hpVd:
 ` : ''}        lda #$00                ; explicit: the clears above leave A holding their own fill
         sta nbnd
 ${RAYCNT ? '        sta rayN\n        sta edgN\n        sta chnN\n' : ''}${EDGCHK ? '        sta ehN\n        sta ehGN\n        sta edcN\n        sta chwN\n        sta chdN\n' : ''}
@@ -15848,32 +15898,84 @@ isAhi: sec
 
 ; ===== interpolate colH linearly across a same-face span [spanL,spanR] (Bresenham) =====
 ;@@HFPC-BEGIN
-        ; ---- HFPC: the integer Bresenham's loop, the quarter pixels in the PATCHES ----
-        ; The height is P (colH) and a (colHF): V = 4P + a quarter pixels. The step in dx columns is N = 4n + f quarter pixels. An ordinary
-        ; Bresenham error term (compared against dx itself) gains n a column, and the f quarter bits are a counter that carries into it, so
-        ; a column adds n or n + 1 -- a pattern that repeats every four columns, the cascade's four column bodies. The counter starts
-        ; at 0 in slot 1, so a step of f has ONE pattern (f = 1: slot 4 adds n + 1; 2: slots 2 and 4; 3: slots 2, 3 and 4; 0: none),
-        ; and "patching" is storing n into all four slots and n + 1 into those. No 4dx, no split: a span is any width.
-        ; The error starts at the plain Bresenham offset, with the start's quarter pixel in it (the integer code's dx/2 is a = 2 here):
-        ; q = floor(a dx / 4) rising, dx - 1 - q falling -- under one error unit (1/dx pixel) from the exact line.
-        ; L - R as (P : a), 16 bits by one borrow chain, is the step of a FALLING line (n = its high byte, f = the low byte's low two
-        ; bits); a rising line is its negation.
-        ; The first group is entered part-way (r + 1 columns of it) so the LAST group is whole and ends at spanR - 1: no rolled tail.
-        ; The stores are colHs+k,x (colHs = colH - 4): the first group's X = L + r + 1 never goes below 0, wherever the span starts.
+        ; ---- HFPC=1 + the VANISHING POINT: the integer Bresenham's loop, the quarter pixels in the PATCHES ----
+        ; The height is P (colH) and a (colHF): V = 4P + a quarter pixels. A line's step is N = 4n + f quarter pixels over dx
+        ; columns: an ordinary Bresenham error term (compared against dx itself) gains n a column, and the f quarter bits are a counter
+        ; that carries into it, so a column adds n or n + 1 -- a pattern that repeats every four columns, the cascade's four slots. The counter
+        ; starts at 0 in slot 1, so a step of f has ONE pattern (f = 1: slot 4 adds n + 1; 2: slots 2 and 4; 3: slots 2, 3 and 4; 0: none).
+        ; THE LINE ALWAYS FALLS, from the span's HIGH end: a face's height is exactly linear in the column and reaches 0 at its
+        ; VANISHING column, which the angle alone gives (vpA/vpB, once a frame, by axis: vp + 48, 0 = none). When that column lies beyond
+        ; the low end (and within -42..201) the line runs from the high end to it: dx = the distance to it, N = V - 2 (V = 2 is height 0),
+        ; and it runs ONE COLUMN FURTHER than the span, so the low end's own column is overridden by the line (steadier by far than
+        ; the cast's, which carries its own ray noise). Else (no vanishing point in reach) it is the plain line between the two ends,
+        ; still from the high end. So there are two cascades, right-going from L (isYd: dey, inx) and left-going from R (isYa: dey, dex).
+        ; The first group is entered part-way (r + 1 columns of it) so the LAST group is whole and ends at the last column.
+        ; The stores are colHs+k,x (colHs = colH - 4): X never goes below 0 and the SHY operand stays on page $fe.
 interpSpan:
 isSub:
         !byte $a7,spanR         ; = "lax spanR" (LAX zp, undocumented and stable): A = X = R
         sec
         sbc spanL
-        sta dxv                 ; dx
+        sta dxv                 ; W = R - L
         cmp #$02
         bcc isRt                ; no interior columns (C is set from here on)
+        ldy faceIdT,x           ; this face's vanishing column: by the run's axis (runPFT bit 6)
+        lda runPFT,y
+        asl
+        asl                     ; C = the axis
+        lda vpA
+        bcc hpV1
+        lda vpB
+hpV1:   sta hpV                 ; vp + 48, or 0: none in reach
         ldy spanL
-        lda colHF,y             ; q = a dx / 4, a = the left end's quarter pixel
-        beq hpQe                ; a = 0
+        sec
+        lda colHF,y
+        sbc colHF,x
+        sta hpF                 ; the low byte of  L - R
+        lda colH,y
+        sbc colH,x              ; A = n, the high byte: C set: L is the high end, C clear: R is
+        bcs hpRh
+        jmp hpLw                ; (out of branch range)
+hpRh:   ; ---- L is the high end: the line falls to the right ----
+        sta hpN
+        lda hpV
+        sbc #$30                ; vp = vb - 48 (C set); a borrow: none, or left of column 0 -- never right of R
+        bcc hpRn
+        sbc spanL               ; dvp = vp - L
+        bcc hpRn
+        cmp dxv
+        bcc hpRn
+        beq hpRn                ; dvp <= W: the vanishing point is not beyond the low end
+        sta hpB                 ; dvp
+        lda dxv                 ; (C set) the line runs W columns past L: r = (W - 1) & 3
+        sbc #$01
+        and #$03
+        sta hpR
+        lda hpB
+        sta dxv                 ; the error compares against dvp
+        ldx spanR
+        inx
+        stx hpB                 ; the bottoms' bound: R + 1
+        sec
+        lda colHF,y
+        sbc #$02                ; N = V - 2
+        sta hpF
+        lda colH,y
+        sbc #$00
+        sta hpN
+        jmp hpQd
+hpRn:   ldx spanR               ; the plain line from L: r = (W - 2) & 3, the bound R
+        stx hpB
+        lda dxv
+        sec
+        sbc #$02
+        and #$03
+        sta hpR
+hpQd:   lda colHF,y             ; q = a dx / 4, a = the high end's quarter pixel
+        beq hpQde
         cmp #$02
-        bcc hpQ1
-        beq hpQ2
+        bcc hpQd1
+        beq hpQd2
         lda dxv                 ; a = 3: dx - ((dx + 3) >> 2)   (C is set: + 3)
         adc #$02
         lsr
@@ -15881,45 +15983,32 @@ isSub:
         eor #$ff
         sec
         adc dxv
-        jmp hpQe
-hpQ1:   lda dxv                 ; a = 1: dx >> 2
+        jmp hpQde
+hpQd1:  lda dxv                 ; a = 1: dx >> 2
         lsr
         lsr
-        jmp hpQe
-hpQ2:   lda dxv                 ; a = 2: dx >> 1
+        jmp hpQde
+hpQd2:  lda dxv                 ; a = 2: dx >> 1
         lsr
-hpQe:   sta errv
-        sec
-        lda colHF,y
-        sbc colHF,x             ; the low byte of  L - R
-        sta hpF
-        lda colH,y
-        sta hcur                ; P of the left end
-        sbc colH,x              ; A = n, the high byte, for a line that FALLS; carry clear: it rises
-        bcc hpRs
-        tay                     ; falling: Y = n, and the error starts at dx - 1 - q
-        lda errv
-        eor #$ff
+hpQde:  eor #$ff                ; the line FALLS: the error starts at dx - 1 - q
         clc
         adc dxv
         sta errv
-        txa
-        sta isCFd+1             ; the bottoms' bounds: X < spanR is "four more"
+        lda colH,y
+        sta hcur                ; the high end's height
+hpTd:  lda hpB                 ; the bottoms' bound
+        sta isCFd+1
         sta isCSd+1
-        lda dxv
+        lda dxv                 ; the error compares against this
         sta isXd1+1
         sta isXd2+1
         sta isXd3+1
         sta isXd4+1
-        sec
-        sbc #$02
-        and #$03                ; r + 1 = the first group's columns
-        sta hpR
-        tax
-        lda hpEntD,x         ; the slot that starts it, 4 - r (the low byte of a jmp: the four slots share a page)
+        ldx hpR
+        lda hpEntD,x         ; the slot that starts the first group: 4 - r (the low byte of a jmp: the four slots share a page)
         sta hpJd+1
-        tya
-        tax                     ; X = n
+        ldx hpN                 ; X = n
+        ldy hpN
         iny                     ; Y = n + 1
         stx isYd1+1
         stx isYd2+1
@@ -15941,7 +16030,7 @@ hpPd2: sty isYd2+1         ; f = 2: slots 2 and 4
         sty hpc2
 hpPd1: sty isYd4+1         ; f = 1: slot 4
         sty hpc4
-hpEd: lda spanL              ; X = L + r + 1
+hpEd: lda spanL              ; X = L + r + 1 (the first group's X)
         sec
         adc hpR
         tax
@@ -15949,61 +16038,104 @@ hpEd: lda spanL              ; X = L + r + 1
         lda errv
         clc
 hpJd: jmp isYd1            ; PATCHED (low byte): the slot to start in
-hpRs:   eor #$ff                ; rising: the step is the negation of L - R
-        tay
-        lda #$00
+        ; ---- R is the high end: the line falls to the left ----
+hpLw:   sec
+        lda colHF,x
+        sbc colHF,y
+        sta hpF                 ; the low byte of  R - L
+        lda colH,x
+        sbc colH,y
+        sta hpN
+        lda hpV
+        beq hpLn                ; no vanishing point
+        lda spanR
+        clc
+        adc #$30
         sec
-        sbc hpF
-        sta hpF                 ; (C is set if the low byte was 0)
-        tya
-        adc #$00
-        tay                     ; Y = n
-        txa
-        sta isCFa+1             ; the bottoms' bounds: X < spanR is "four more"
-        sta isCSa+1
+        sbc hpV                 ; dvp = R - vp  (vb = vp + 48); a borrow: vp is right of R
+        bcc hpLn
+        cmp dxv
+        bcc hpLn
+        beq hpLn                ; dvp <= W: not beyond the low end
+        sta hpB                 ; dvp
+        lda dxv                 ; (C set) W columns: r = (W - 1) & 3
+        sbc #$01
+        and #$03
+        sta hpR
+        lda hpB
+        sta dxv
+        ldy spanL
+        iny
+        sty hpB                 ; the bottoms' bound: L + 1 (the last column is L)
+        sec
+        lda colHF,x
+        sbc #$02                ; N = V - 2
+        sta hpF
+        lda colH,x
+        sbc #$00
+        sta hpN
+        jmp hpQa
+hpLn:   ldy spanL               ; the plain line from R: r = (W - 2) & 3, the bound L + 2 (the last column is L + 1)
+        iny
+        iny
+        sty hpB
         lda dxv
-        sta isXa1+1
-        sta isXa2+1
-        sta isXa3+1
-        sta isXa4+1
         sec
         sbc #$02
-        and #$03                ; r + 1 = the first group's columns
+        and #$03
         sta hpR
-        tax
-        lda hpEntA,x         ; the slot that starts it, 4 - r (the low byte of a jmp: the four slots share a page)
+hpQa:   lda colHF,x             ; q = a dx / 4, a = the high end's quarter pixel
+        beq hpQae
+        cmp #$02
+        bcc hpQa1
+        beq hpQa2
+        lda dxv                 ; a = 3: dx - ((dx + 3) >> 2)   (C is set: + 3)
+        adc #$02
+        lsr
+        lsr
+        eor #$ff
+        sec
+        adc dxv
+        jmp hpQae
+hpQa1:  lda dxv                 ; a = 1: dx >> 2
+        lsr
+        lsr
+        jmp hpQae
+hpQa2:  lda dxv                 ; a = 2: dx >> 1
+        lsr
+hpQae:  sta errv                ; the left cascade's down-counter u = dx - 1 - err starts at q
+        lda colH,x
+        sta hcur                ; the high end's height
+hpTa:  lda hpB                 ; the bottom's bound
+        sta isCFa+1
+        ldx hpR
+        lda hpEntA,x            ; the slot that starts the first group: 4 - r (the low byte of a jmp: the four slots share a page)
         sta hpJa+1
-        tya
-        tax                     ; X = n
+        ldx hpN                 ; X = n
+        ldy hpN
         iny                     ; Y = n + 1
-        stx isYa1+1
+        stx isYa1+1             ; the sbc steps: n, or n + 1 where the quarter-bit counter carries
         stx isYa2+1
         stx isYa3+1
         stx isYa4+1
-        stx dyv
-        stx hpc2
-        stx hpc3
-        stx hpc4
-        lda hpF                 ; the pattern for f (the counter starts at 0 in slot 1)
+        lda hpF
         and #$03
         beq hpEa
         cmp #$02
         bcc hpPa1
         beq hpPa2
-        sty isYa3+1          ; f = 3: slots 3, 2 and 4 add n + 1
-        sty hpc3
-hpPa2: sty isYa2+1         ; f = 2: slots 2 and 4
-        sty hpc2
-hpPa1: sty isYa4+1         ; f = 1: slot 4
-        sty hpc4
-hpEa: lda spanL              ; X = L + r + 1
-        sec
-        adc hpR
+        sty isYa3+1             ; f = 3: slots 3, 2 and 4 step n + 1
+hpPa2:  sty isYa2+1             ; f = 2: slots 2 and 4
+hpPa1:  sty isYa4+1             ; f = 1: slot 4
+hpEa:   ldx hpR                 ; X = R + 3 - r
+        lda hpRevT,x
+        clc
+        adc spanR
         tax
         ldy hcur
         lda errv
-        clc
-hpJa: jmp isYa1            ; PATCHED (low byte): the slot to start in
+        sec                     ; the cascade runs with carry SET
+hpJa:   jmp isYa1               ; PATCHED (low byte): the slot to start in
 ;@@HFPC-END
 ;@@HFIS-BEGIN
         ; ---- SPLITTING: a span of 64 columns or more is two spans (each half a quarter-pixel line the byte loop can hold) ----
@@ -16288,7 +16420,7 @@ isLimD: stx isCFd+1
         jmp isCFd               ; --- descending ---
 ;@@NOPC-END
 isHdE:
-${iscLoop('a', 'iny', 'isA1')}
+${HFPC ? iscLoopL() : iscLoop('a', 'iny', 'isA1')}
 ; the descending rolled tail, ahead of its loop: nothing falls in (the ascending code above ends in a
 ; jmp), and it exits to the rts just in front of it
 isDx:   ${IS_EXIT()}
@@ -25073,6 +25205,8 @@ hDI8T:  ${chunk(HF.dI8, 32).trim()}
 hDqT:   ${chunk(HF.dq, 32).trim()}
 ` : ''}${HFPC ? `hpEntA: !byte <isYa4,<isYa3,<isYa2,<isYa1
 hpEntD: !byte <isYd4,<isYd3,<isYd2,<isYd1
+hpRevT: !byte 3,2,1,0
+vpT:    ${chunk(VPTAB, 32).trim()}
 ` : ''}${SEAMLOG ? `s2At:   ${chunk(s2At8, 32).trim()}
 s2C8D:  ${chunk(s2C8, 32).trim()}
 s2F8D:  ${chunk(s2F8, 32).trim()}

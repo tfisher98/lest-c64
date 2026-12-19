@@ -1,0 +1,32 @@
+// 3. the left-going cascade: both fall (dey), and the LEFT one counts a DOWN-counter with sbc, so carry set is its natural state
+rep("const iscLoop = (d, step, tail) => {\n",
+`// HFPC's vanishing columns: vb = round(column of the ray parallel to the wall) + 48, by theta = the wall's angle - the view's, in
+// quarter units, as a signed byte (-128..127: within 45 degrees, columns -42..201); the index is theta & 255
+const VPTAB = [...Array(256)].map((_, u) => { const th = u < 128 ? u : u - 256, col = CTR + Math.tan(th / 1024 * 2 * Math.PI) / TANHALF * CTR; return Math.max(1, Math.min(255, Math.round(col) + 48)); });
+// HFPC's LEFT-going cascade (the line falls from the high end at R, leftward). Its error is kept as u = dx - 1 - err, counted DOWN:
+// "sbc #step" and a BORROW is a pixel step (u - step < 0), so there is no compare against dx, no 9th bit, and no second cascade; the step's
+// "adc dxv" brings u back (carry clear there, from the borrow) and loops while it is still short. Carry is SET all through the fast path
+// (a non-borrowing sbc leaves it set), and the group's bottom test -- X > the last column, "cpx; bcs" -- leaves it set, so no clc/sec anywhere.
+const iscLoopL = () => {
+  const fast = k => \`isYa\${k}:  sbc #$00                ; PATCHED to this column's step, n or n + 1: a BORROW is a pixel step
+        bcc issa\${k}            ; a step: out of line
+iswa\${k}:
+        !byte $9c,<colHs+\${4 - k},>colHs+\${4 - k}   ; = "sty colHs+\${4 - k},x" (SHY, undocumented -- see STY_COLH_X): the column X - \${k}\`;
+  const slow = k => \`issa\${k}:  adc dxv                 ; (carry clear, from the borrow) u += dx: a pixel
+        dey
+        bcc issa\${k}            ; still short of 0: another
+        bcs iswa\${k}            ; always (carry set)\`;
+  return \`isFTa:
+\${[1, 2, 3, 4].map(fast).join('\\n')}
+        dex
+        dex
+        dex
+        dex                     ; past the group's four columns (stored at colH-1..-4,x)
+isCFa:  cpx #$00                ; PATCHED to the bound: more groups? (carry set: as the sbc's need)
+        bcs isFTa
+        \${IS_EXIT()}            ; the last group is whole: the end of the span
+\${[1, 2, 3, 4].map(slow).join('\\n')}\`;
+};
+const iscLoop = (d, step, tail) => {
+`);
+rep("${iscLoop('a', 'iny', 'isA1')}", "${HFPC ? iscLoopL() : iscLoop('a', 'iny', 'isA1')}");
