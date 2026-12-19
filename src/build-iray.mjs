@@ -1173,7 +1173,8 @@ const hK = (HL, y, c, C) => HALFC === '2' ? HL.log[y] + ((HL.cof[c] + C + 1) >> 
 // interpSpan puts into the Bresenham: the start in the first error, the end in the slope.
 const HFRAC = ['1', '2', '3'].includes(process.env.HFRAC);
 const HFLIN = process.env.HFRAC === '3';             // 3: the linear-adjustment lookup (hfLinBuild), with HFRAC=2's span
-const HFSPAN = process.env.HFRAC === '2' || HFLIN;           // 1: the lookup alone (colHF is written, nothing reads it); 2: interpSpan uses it
+const HFSPAN = process.env.HFRAC === '2' || HFLIN;
+const HFPC = process.env.HFRAC === '2' && process.env.HFPC === '1';   // HFRAC=2: the integer loop, the quarter pixels in its patches (see HFPC's setup in interpSpan)           // 1: the lookup alone (colHF is written, nothing reads it); 2: interpSpan uses it
 const HF_BIAS = +(process.env.HFBIAS ?? -4);       // K units: the model's phase sweep (hrank), -4 the best median
 const hfBuild = S => {
   const k0 = H_SAT + H_LC - 1 / S, lgk = j => S * (Math.log2(j) - k0 + H_LC);
@@ -3276,7 +3277,18 @@ ${ispanSto}` + (last || SHYCOL ? '' : `
 // no jmp per group, and a group that ends in the slow cascade starts the next one there (isST).
 // SHYCOL only: A carries err from column to column, which the bounds test must not touch.
 const ISCASC = SHYCOL && process.env.ISCASC !== '0';
-const stoK = k => `        !byte $9c,<colH+${k},>colH+${k}   ; = "sty colH+${k},x" (SHY, undocumented -- see STY_COLH_X)`;
+if (HFPC && !ISCASC) throw new Error('HFPC needs ISCASC (its cascades are where the patterns go)');
+// HFPC's tables. hpTT[m*4 + d] = m * d (the start error's low part). hpPAT[(r*4 + s)*4 + f]: the carry pattern of the four column slots,
+// bit k-1 = slot k adds n + 1, when the first group is entered with r+1 columns left in it and the error's quarter bits are s (before its first
+// column) and the step's are f: slot k's bits are u + (k-1) f with u = s + (r+1) f, and it carries when they pass 4.
+const HP = { tt: [], pat: [] };
+for (let m = 0; m < 5; m++) for (let d = 0; d < 4; d++) HP.tt.push(m * d);
+for (let r = 0; r < 4; r++) for (let s = 0; s < 4; s++) for (let f = 0; f < 4; f++) {
+  let u = (s + (r + 1) * f) & 3, mask = 0;
+  for (let k = 0; k < 4; k++) { if (u + f >= 4) mask |= 1 << k; u = (u + f) & 3; }
+  HP.pat.push(mask);
+}
+const stoK = k => { const c = HFPC ? 'colHs' : 'colH'; return `        !byte $9c,<${c}+${k},>${c}+${k}   ; = "sty ${c}+${k},x" (SHY, undocumented -- see STY_COLH_X)`; };
 const iscLoop = (d, step, tail) => {
   // The fast cascade's dyv and dxv are IMMEDIATES, patched once a span (isLim): 2 cycles a
   // column less than the zero-page reads, for ~38 cycles a span. The slow cascade and the 9th-bit
@@ -3293,13 +3305,13 @@ ${stoK(k)}`;
         inx                     ; past the group's four columns (stored at colH+1..4,x)
 isC${c}${d}:  cpx #$00                ; PATCHED to spanR - 4 (isLim): four more?
         bcc ${top}
-        jmp ${tail}             ; fewer than four left: the rolled tail`;
+${HFPC ? `        ${IS_EXIT()}            ; (HFPC: the last group is whole, so this is the end of the span)` : `        jmp ${tail}             ; fewer than four left: the rolled tail`}`;
   const slow = k => `iss${d}${k}:  sbc dxv
         ${step}
         cmp dxv
         bcs iss${d}${k}
 ${stoK(k)}
-` + (k < 4 ? `        adc dyv
+` + (k < 4 ? `        adc ${HFPC ? 'hpc' + (k + 1) : 'dyv'}
         bcs ish${d}${k + 1}
         cmp dxv
         bcc isw${d}${k + 1}          ; no step: back to the fast cascade` : bottom('S', `isST${d}`));
@@ -3319,8 +3331,7 @@ ${[1, 2, 3, 4].map(slow).join('\n')}`;
 // by the add -- there is no 16-bit state to carry between columns. Subtracting dxv while
 // the carry survives clears the 9th bit; the borrow that finally clears it IS the carry
 // into the true 8-bit value. Coalesced faces put a quarter of all columns through here.
-const ispanHi = (id, step) => `ish${id}:  sec
-        sbc dxv
+const ispanHi = (id, step) => `ish${id}:  sbc dxv                 ; (entered by a bcs: carry set)
         ${step}
         bcs ish${id}            ; no borrow -> the 9th bit is still set
         cmp dxv
@@ -11283,7 +11294,8 @@ stackLT = ${hx16(SCRATCH_AT.stackLT)}
 stackRT = ${hx16(SCRATCH_AT.stackRT)}
 ; per-logical-column arrays, now 160 entries each (was 80). Page-aligned so a column
 ; index never needs a 16-bit add.
-colH    = ${hx16(COLH_AT)}${SHYCOL ? '                 ; SHYCOL: the page with H+1 = $ff (see ispanSto)' : ''}
+${HFPC ? `colHs   = ${hx16(COLH_AT)}                 ; HFPC: the page with H+1 = $ff; the stores are colHs+k,x and colH is 4 above, so X never goes below 0
+colH    = ${hx16(COLH_AT + 4)}` : `colH    = ${hx16(COLH_AT)}${SHYCOL ? '                 ; SHYCOL: the page with H+1 = $ff (see ispanSto)' : ''}`}
 seamC0  = ${hx(SEAM0)}                 ; the first SEAM glyph code and how many there are (NSEAM): not used by
 seamCN  = ${hx(NSEAM)}                 ;   the code, exported in the labels for tools/frames.mjs's seam-step count
 ; ---- the per-frame arrays ----
@@ -11858,10 +11870,23 @@ mT3     = $d2                   ; HFRAC: castRay's remL shifted to its row's bit
 hfF     = $d3
 hfA     = $d4                   ; HFRAC, interpSpan: the span's start fraction, the height step's high byte, the sign
 hfB     = $d5
-hfCnt   = $d6                   ; HFRAC=2, interpSpan: the right ends pushed and not yet interpolated
+${HFPC ? `hpD     = $d6                   ; HFPC (interpSpan's setup; no split, so the split's cells are free): |dP|, the step's quarter bits, the error's
+hpF     = $d7
+hpS     = $d8
+hpM     = $d9                   ;   m (a or 4 - a), dx >> 2, the entry's slot, the carry mask, n
+hpQ     = $da
+hpR     = $db
+hpNn    = $dd
+hpU     = $de
+hpc2    = $df                   ;   the slow cascade's adc operands for slots 2..4 (slot 1's is dyv)
+hpc3    = $e7
+hpc4    = $e8
+hpPtr   = $e9                   ;   the entry (2 bytes: $e9, $ea)
+` : `hfCnt   = $d6                   ; HFRAC=2, interpSpan: the right ends pushed and not yet interpolated
 hfSL    = $d7                   ;   the span as it came in (the pieces change spanL/spanR; seamSpan wants the whole)
 hfSR    = $d8
 hfM     = $d9                   ;   the midpoint column
+`}
 ` : ''}
 ${RCPY ? `rcpT    = remLoT                ;   (RCPY: no raw distance any more -- per column the hint's 163/d, see hzLg)` : `remHiT  = $a803                 ;   Parked so u can be derived later, only where it is needed.`}
 
@@ -15793,6 +15818,7 @@ ${WB_SAVE.map(t => `        lda ${t},x\n        pha\n`).join('')}        txa    
 ${[...WB_SAVE].reverse().map(t => `        pla\n        sta ${t},x\n`).join('')}        tya
         rts
 ` : ''}isRt:   ${IS_EXIT()}            ; (interpSpan's early out lands here too: an exit in its reach)
+;@@NOPC-BEGIN
 ; interpSpan's ascending rolled tail (fewer than four columns left), AHEAD of the routine so isA8's
 ; bounds test reaches it backwards; it exits to isRt above. Entered only from isA8.
 isA1:${SHYCOL ? '' : `   lda errv
@@ -15818,8 +15844,167 @@ isAhi: sec
         cmp dxv
         bcc isAWr
         bcs isAsb           ; always
+;@@NOPC-END
 
 ; ===== interpolate colH linearly across a same-face span [spanL,spanR] (Bresenham) =====
+;@@HFPC-BEGIN
+        ; ---- HFPC: the integer Bresenham's loop, the quarter pixels in the PATCHES ----
+        ; The height is P (colH) and a (colHF): V = 4P + a quarter pixels. The step in dx columns is N = 4n + f quarter pixels. An ordinary
+        ; Bresenham error term (compared against dx itself) gains n a column, and the f quarter bits are a counter that carries into it, so
+        ; a column adds n or n + 1 -- a pattern that repeats every four columns, the cascade's four column bodies. The counter starts
+        ; at 0 in slot 1, so a step of f has ONE pattern (f = 1: slot 4 adds n + 1; 2: slots 2 and 4; 3: slots 2, 3 and 4; 0: none),
+        ; and "patching" is storing n into all four slots and n + 1 into those. No 4dx, no split: a span is any width.
+        ; The error starts at the plain Bresenham offset, with the start's quarter pixel in it (the integer code's dx/2 is a = 2 here):
+        ; q = floor(a dx / 4) rising, dx - 1 - q falling -- under one error unit (1/dx pixel) from the exact line.
+        ; L - R as (P : a), 16 bits by one borrow chain, is the step of a FALLING line (n = its high byte, f = the low byte's low two
+        ; bits); a rising line is its negation.
+        ; The first group is entered part-way (r + 1 columns of it) so the LAST group is whole and ends at spanR - 1: no rolled tail.
+        ; The stores are colHs+k,x (colHs = colH - 4): the first group's X = L + r + 1 never goes below 0, wherever the span starts.
+interpSpan:
+isSub:
+        !byte $a7,spanR         ; = "lax spanR" (LAX zp, undocumented and stable): A = X = R
+        sec
+        sbc spanL
+        sta dxv                 ; dx
+        cmp #$02
+        bcc isRt                ; no interior columns (C is set from here on)
+        ldy spanL
+        lda colHF,y             ; q = a dx / 4, a = the left end's quarter pixel
+        beq hpQe                ; a = 0
+        cmp #$02
+        bcc hpQ1
+        beq hpQ2
+        lda dxv                 ; a = 3: dx - ((dx + 3) >> 2)   (C is set: + 3)
+        adc #$02
+        lsr
+        lsr
+        eor #$ff
+        sec
+        adc dxv
+        jmp hpQe
+hpQ1:   lda dxv                 ; a = 1: dx >> 2
+        lsr
+        lsr
+        jmp hpQe
+hpQ2:   lda dxv                 ; a = 2: dx >> 1
+        lsr
+hpQe:   sta errv
+        sec
+        lda colHF,y
+        sbc colHF,x             ; the low byte of  L - R
+        sta hpF
+        lda colH,y
+        sta hcur                ; P of the left end
+        sbc colH,x              ; A = n, the high byte, for a line that FALLS; carry clear: it rises
+        bcc hpRs
+        tay                     ; falling: Y = n, and the error starts at dx - 1 - q
+        lda errv
+        eor #$ff
+        clc
+        adc dxv
+        sta errv
+        txa
+        sta isCFd+1             ; the bottoms' bounds: X < spanR is "four more"
+        sta isCSd+1
+        lda dxv
+        sta isXd1+1
+        sta isXd2+1
+        sta isXd3+1
+        sta isXd4+1
+        sec
+        sbc #$02
+        and #$03                ; r + 1 = the first group's columns
+        sta hpR
+        tax
+        lda hpEntD,x         ; the slot that starts it, 4 - r (the low byte of a jmp: the four slots share a page)
+        sta hpJd+1
+        tya
+        tax                     ; X = n
+        iny                     ; Y = n + 1
+        stx isYd1+1
+        stx isYd2+1
+        stx isYd3+1
+        stx isYd4+1
+        stx dyv
+        stx hpc2
+        stx hpc3
+        stx hpc4
+        lda hpF                 ; the pattern for f (the counter starts at 0 in slot 1)
+        and #$03
+        beq hpEd
+        cmp #$02
+        bcc hpPd1
+        beq hpPd2
+        sty isYd3+1          ; f = 3: slots 3, 2 and 4 add n + 1
+        sty hpc3
+hpPd2: sty isYd2+1         ; f = 2: slots 2 and 4
+        sty hpc2
+hpPd1: sty isYd4+1         ; f = 1: slot 4
+        sty hpc4
+hpEd: lda spanL              ; X = L + r + 1
+        sec
+        adc hpR
+        tax
+        ldy hcur
+        lda errv
+        clc
+hpJd: jmp isYd1            ; PATCHED (low byte): the slot to start in
+hpRs:   eor #$ff                ; rising: the step is the negation of L - R
+        tay
+        lda #$00
+        sec
+        sbc hpF
+        sta hpF                 ; (C is set if the low byte was 0)
+        tya
+        adc #$00
+        tay                     ; Y = n
+        txa
+        sta isCFa+1             ; the bottoms' bounds: X < spanR is "four more"
+        sta isCSa+1
+        lda dxv
+        sta isXa1+1
+        sta isXa2+1
+        sta isXa3+1
+        sta isXa4+1
+        sec
+        sbc #$02
+        and #$03                ; r + 1 = the first group's columns
+        sta hpR
+        tax
+        lda hpEntA,x         ; the slot that starts it, 4 - r (the low byte of a jmp: the four slots share a page)
+        sta hpJa+1
+        tya
+        tax                     ; X = n
+        iny                     ; Y = n + 1
+        stx isYa1+1
+        stx isYa2+1
+        stx isYa3+1
+        stx isYa4+1
+        stx dyv
+        stx hpc2
+        stx hpc3
+        stx hpc4
+        lda hpF                 ; the pattern for f (the counter starts at 0 in slot 1)
+        and #$03
+        beq hpEa
+        cmp #$02
+        bcc hpPa1
+        beq hpPa2
+        sty isYa3+1          ; f = 3: slots 3, 2 and 4 add n + 1
+        sty hpc3
+hpPa2: sty isYa2+1         ; f = 2: slots 2 and 4
+        sty hpc2
+hpPa1: sty isYa4+1         ; f = 1: slot 4
+        sty hpc4
+hpEa: lda spanL              ; X = L + r + 1
+        sec
+        adc hpR
+        tax
+        ldy hcur
+        lda errv
+        clc
+hpJa: jmp isYa1            ; PATCHED (low byte): the slot to start in
+;@@HFPC-END
 ;@@HFIS-BEGIN
         ; ---- SPLITTING: a span of 64 columns or more is two spans (each half a quarter-pixel line the byte loop can hold) ----
         ; The midpoint's height is (VL + VR) >> 1 in quarter pixels (V = 4P + a = h4 + 2), put into colH/colHF at the mid column --
@@ -16058,7 +16243,8 @@ isErr:  lda dxv
         ;   - no sec before "sbc dxv": the "cmp dxv" that got us there already set carry.
         ; 63% of columns take zero Bresenham steps and 23% take one, so the fixed per-column
         ; cost dominates and that is what these target -- 53 cycles/column down to 38.
-${ISCASC ? `        ; ISCASC: the bounds test is at the bottom of each cascade, against spanR - 4 patched
+${ISCASC ? `;@@NOPC-BEGIN
+        ; ISCASC: the bounds test is at the bottom of each cascade, against spanR - 4 patched
         ; into BOTH bottoms of the direction this span runs; spanR < 4 patches 0, which no X is
         ; below. The span enters through the fast bottom's test.
         lda spanR
@@ -16100,11 +16286,13 @@ isLimD: stx isCFd+1
         lda errv
         ldx spanL
         jmp isCFd               ; --- descending ---
+;@@NOPC-END
 isHdE:
 ${iscLoop('a', 'iny', 'isA1')}
 ; the descending rolled tail, ahead of its loop: nothing falls in (the ascending code above ends in a
 ; jmp), and it exits to the rts just in front of it
 isDx:   ${IS_EXIT()}
+;@@NOPC-BEGIN
 isD1:${SHYCOL ? '' : `   lda errv
        `} inx
         cpx spanR
@@ -16128,6 +16316,7 @@ isDhi: sec
         cmp dxv
         bcc isDWr
         bcs isDsb           ; always
+;@@NOPC-END
 ${iscLoop('d', 'dey', 'isD1')}
 ` : `${SHYCOL ? `        ; SHYCOL: A carries err from column to column, so the group's bounds test may not
         ; touch it. "x + 4 < spanR" becomes "x < spanR - 4" against an immediate patched once
@@ -24882,6 +25071,8 @@ hHiT:   ${chunk(HF.eHi, 32).trim()}
 hLoT:   ${chunk(HF.eLo, 32).trim()}
 hDI8T:  ${chunk(HF.dI8, 32).trim()}
 hDqT:   ${chunk(HF.dq, 32).trim()}
+` : ''}${HFPC ? `hpEntA: !byte <isYa4,<isYa3,<isYa2,<isYa1
+hpEntD: !byte <isYd4,<isYd3,<isYd2,<isYd1
 ` : ''}${SEAMLOG ? `s2At:   ${chunk(s2At8, 32).trim()}
 s2C8D:  ${chunk(s2C8, 32).trim()}
 s2F8D:  ${chunk(s2F8, 32).trim()}
@@ -30593,7 +30784,7 @@ const BANK3_SQUATTERS = [...asm.matchAll(/^([a-zA-Z][a-zA-Z0-9_]*)\s*=\s*\$([0-9
                       && SLOT_OFF[n] === undefined && SVTBL_OFF[n] === undefined && BIGTBL_OFF[n] === undefined && n !== 'pedLiftT' && n !== 'bigPI' && n !== 'bigYT' && n !== 'bigBST' && n !== 'bltVarT' && n !== 'bigVarT'
                       // SHYCOL's colH is a named allocation of known size (COLH below), not a
                       // squatter: a squatter reserves its whole page, which would run into ARC_GLY.
-                      && n !== 'colH');
+                      && n !== 'colH' && n !== 'colHs');
 // ---- SOLO: every table the slot holds must have LOST its definition, and vice versa ----
 // The failure this prevents is silent and nasty: a manifest table whose emission site was missed
 // would be BOTH an equate at the slot and a run of bytes in the image. The engine would read the
@@ -30740,7 +30931,8 @@ writeFileSync('./build/iray.bufsizes.json', JSON.stringify(Object.fromEntries(
 // Sized now with every engine symbol a placeholder: absolute unless the source already gives it a
 // zero-page address. The real link can only shrink it (compaction promotes more to zero page).
 // HFRAC: castRay's fold and lookup are one of two blocks, marked in the source (hzLg is in both)
-asm = asm.replace(/^;@@(HFIS|OLDIS)-BEGIN\n([\s\S]*?)^;@@\1-END\n/gm, (_, nm, body) => (nm === 'HFIS') === HFSPAN ? body : '');
+asm = asm.replace(/^;@@(HFIS|OLDIS|HFPC)-BEGIN\n([\s\S]*?)^;@@\1-END\n/gm, (_, nm, body) => (nm === 'HFPC' ? HFPC : nm === 'HFIS' ? HFSPAN && !HFPC : !HFSPAN) ? body : '');
+asm = asm.replace(/^;@@NOPC-BEGIN\n([\s\S]*?)^;@@NOPC-END\n/gm, (_, body) => HFPC ? '' : body);
 asm = asm.replace(/^;@@(HFHZ|OLDHZ)-BEGIN\n([\s\S]*?)^;@@\1-END\n/gm, (_, nm, body) => (nm === 'HFHZ') === HFRAC ? body : '');
 const LX_SRC = {};          // feature -> its marked text
 asm = asm.replace(/^;@@LX-BEGIN (\w+)\n([\s\S]*?)^;@@LX-END\n/gm, (_, nm, body) => {
@@ -31392,10 +31584,12 @@ try {
       if (!ok) throw new Error(`"${e.src.trim()}" at ${hx16(e.at)}: rfNext assumes X = colc, and this way in is not one known to keep it`);
     });
   }
+  // HFPC enters the first group by patching the low byte of a jmp: the four slots a direction can start in must share a page
+  if (HFPC) for (const d of ['a', 'd']) { const hs = [1, 2, 3, 4].map(k => r.labels['isY' + d + k] >> 8); if (new Set(hs).size !== 1) throw new Error('HFPC: isY' + d + '1..4 span pages ' + hs.join(',') + ' (the entry patches only the low byte)'); }
   // interpSpan's per-column bodies (ISCASC's two cascades and the 9th-bit handlers between them) are
   // laid out so every branch reaches; a promoted one would cost a cycle on every column that passes
   // it. (The once-a-span setup may promote: ~2 spans a frame.)
-  for (const e of r.listing.filter(e => e.len && e.at >= r.labels.isA1 && e.at < r.labels.isDn &&
+  for (const e of r.listing.filter(e => e.len && e.at >= (HFPC ? r.labels.isFTa : r.labels.isA1) && e.at < r.labels.isDn &&
                                      !(e.at >= r.labels.interpSpan && e.at < r.labels.isHdE)))
     if (/^\s*(?:\w+:\s*)?b(?:cc|cs|eq|ne|mi|pl|vc|vs)\s/i.test(e.src ?? '') && e.len !== 2)
       throw new Error(`interpSpan: "${e.src.trim()}" at ${hx16(e.at)} was promoted to a jmp: out of a branch's reach`);
@@ -31722,7 +31916,7 @@ try {
                 // of choice that put ARC_GLY on the level shadow's tail (see iray-bank3-overlap).
                 ...(SLOT_AT >= 0xc000 ? [['LEVELS', SLOT_AT, LVLREGION_END]] : []),
                 // SHYCOL: the column heights, on the one page SHY can store to (see ispanSto).
-                ...(SHYCOL ? [['COLH', COLH_AT, COLH_AT + COLH_N]] : []),
+                ...(SHYCOL ? [['COLH', COLH_AT, COLH_AT + COLH_N + (HFPC ? 4 : 0)]] : []),
                 ['VECTORS', 0xfffa, 0x10000]];
   const used = [...usedNamed.map(([, lo, hi]) => [lo, hi]),
                 // a squatter's extent is unknown, so reserve to the next page boundary

@@ -1,0 +1,17 @@
+${HFPC ? `hpD     = $d6                   ; HFPC (interpSpan's setup; no split, so the split's cells are free): |dP|, the step's quarter bits, the error's
+hpF     = $d7
+hpS     = $d8
+hpM     = $d9                   ;   m (a or 4 - a), dx >> 2, the entry's slot, the carry mask, n
+hpQ     = $da
+hpR     = $db
+hpNn    = $dd
+hpU     = $de
+hpc2    = $df                   ;   the slow cascade's adc operands for slots 2..4 (slot 1's is dyv)
+hpc3    = $e7
+hpc4    = $e8
+hpPtr   = $e9                   ;   the entry (2 bytes: $e9, $ea)
+` : `hfCnt   = $d6                   ; HFRAC=2, interpSpan: the right ends pushed and not yet interpolated
+hfSL    = $d7                   ;   the span as it came in (the pieces change spanL/spanR; seamSpan wants the whole)
+hfSR    = $d8
+hfM     = $d9                   ;   the midpoint column
+`}

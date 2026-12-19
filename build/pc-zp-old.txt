@@ -1,0 +1,4 @@
+hfCnt   = $d6                   ; HFRAC=2, interpSpan: the right ends pushed and not yet interpolated
+hfSL    = $d7                   ;   the span as it came in (the pieces change spanL/spanR; seamSpan wants the whole)
+hfSR    = $d8
+hfM     = $d9                   ;   the midpoint column

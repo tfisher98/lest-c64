@@ -1,0 +1,158 @@
+;@@HFPC-BEGIN
+        ; ---- HFPC: the integer Bresenham's loop, the quarter pixels in the PATCHES ----
+        ; The height is P (colH) and a (colHF): V = 4P + a quarter pixels. The step in dx columns is N = 4n + f quarter pixels. An ordinary
+        ; Bresenham error term (compared against dx itself) gains n a column, and the f quarter bits are a counter that carries into it, so
+        ; a column adds n or n + 1 -- a pattern that repeats every four columns, the cascade's four column bodies. The counter starts
+        ; at 0 in slot 1, so a step of f has ONE pattern (f = 1: slot 4 adds n + 1; 2: slots 2 and 4; 3: slots 2, 3 and 4; 0: none),
+        ; and "patching" is storing n into all four slots and n + 1 into those. No 4dx, no split: a span is any width.
+        ; The error starts at the plain Bresenham offset, with the start's quarter pixel in it (the integer code's dx/2 is a = 2 here):
+        ; q = floor(a dx / 4) rising, dx - 1 - q falling -- under one error unit (1/dx pixel) from the exact line.
+        ; L - R as (P : a), 16 bits by one borrow chain, is the step of a FALLING line (n = its high byte, f = the low byte's low two
+        ; bits); a rising line is its negation.
+        ; The first group is entered part-way (r + 1 columns of it) so the LAST group is whole and ends at spanR - 1: no rolled tail.
+        ; The stores are colHs+k,x (colHs = colH - 4): the first group's X = L + r + 1 never goes below 0, wherever the span starts.
+interpSpan:
+isSub:
+        !byte $a7,spanR         ; = "lax spanR" (LAX zp, undocumented and stable): A = X = R
+        sec
+        sbc spanL
+        sta dxv                 ; dx
+        cmp #$02
+        bcc isRt                ; no interior columns (C is set from here on)
+        ldy spanL
+        lda colHF,y             ; q = a dx / 4, a = the left end's quarter pixel
+        beq hpQe                ; a = 0
+        cmp #$02
+        bcc hpQ1
+        beq hpQ2
+        lda dxv                 ; a = 3: dx - ((dx + 3) >> 2)   (C is set: + 3)
+        adc #$02
+        lsr
+        lsr
+        eor #$ff
+        sec
+        adc dxv
+        jmp hpQe
+hpQ1:   lda dxv                 ; a = 1: dx >> 2
+        lsr
+        lsr
+        jmp hpQe
+hpQ2:   lda dxv                 ; a = 2: dx >> 1
+        lsr
+hpQe:   sta errv
+        sec
+        lda colHF,y
+        sbc colHF,x             ; the low byte of  L - R
+        sta hpF
+        lda colH,y
+        sta hcur                ; P of the left end
+        sbc colH,x              ; A = n, the high byte, for a line that FALLS; carry clear: it rises
+        bcc hpRs
+        tay                     ; falling: Y = n, and the error starts at dx - 1 - q
+        lda errv
+        eor #$ff
+        clc
+        adc dxv
+        sta errv
+        txa
+        sta isCFd+1             ; the bottoms' bounds: X < spanR is "four more"
+        sta isCSd+1
+        lda dxv
+        sta isXd1+1
+        sta isXd2+1
+        sta isXd3+1
+        sta isXd4+1
+        sec
+        sbc #$02
+        and #$03                ; r + 1 = the first group's columns
+        sta hpR
+        tax
+        lda hpEntD,x         ; the slot that starts it, 4 - r (the low byte of a jmp: the four slots share a page)
+        sta hpJd+1
+        tya
+        tax                     ; X = n
+        iny                     ; Y = n + 1
+        stx isYd1+1
+        stx isYd2+1
+        stx isYd3+1
+        stx isYd4+1
+        stx dyv
+        stx hpc2
+        stx hpc3
+        stx hpc4
+        lda hpF                 ; the pattern for f (the counter starts at 0 in slot 1)
+        and #$03
+        beq hpEd
+        cmp #$02
+        bcc hpPd1
+        beq hpPd2
+        sty isYd3+1          ; f = 3: slots 3, 2 and 4 add n + 1
+        sty hpc3
+hpPd2: sty isYd2+1         ; f = 2: slots 2 and 4
+        sty hpc2
+hpPd1: sty isYd4+1         ; f = 1: slot 4
+        sty hpc4
+hpEd: lda spanL              ; X = L + r + 1
+        sec
+        adc hpR
+        tax
+        ldy hcur
+        lda errv
+        clc
+hpJd: jmp isYd1            ; PATCHED (low byte): the slot to start in
+hpRs:   eor #$ff                ; rising: the step is the negation of L - R
+        tay
+        lda #$00
+        sec
+        sbc hpF
+        sta hpF                 ; (C is set if the low byte was 0)
+        tya
+        adc #$00
+        tay                     ; Y = n
+        txa
+        sta isCFa+1             ; the bottoms' bounds: X < spanR is "four more"
+        sta isCSa+1
+        lda dxv
+        sta isXa1+1
+        sta isXa2+1
+        sta isXa3+1
+        sta isXa4+1
+        sec
+        sbc #$02
+        and #$03                ; r + 1 = the first group's columns
+        sta hpR
+        tax
+        lda hpEntA,x         ; the slot that starts it, 4 - r (the low byte of a jmp: the four slots share a page)
+        sta hpJa+1
+        tya
+        tax                     ; X = n
+        iny                     ; Y = n + 1
+        stx isYa1+1
+        stx isYa2+1
+        stx isYa3+1
+        stx isYa4+1
+        stx dyv
+        stx hpc2
+        stx hpc3
+        stx hpc4
+        lda hpF                 ; the pattern for f (the counter starts at 0 in slot 1)
+        and #$03
+        beq hpEa
+        cmp #$02
+        bcc hpPa1
+        beq hpPa2
+        sty isYa3+1          ; f = 3: slots 3, 2 and 4 add n + 1
+        sty hpc3
+hpPa2: sty isYa2+1         ; f = 2: slots 2 and 4
+        sty hpc2
+hpPa1: sty isYa4+1         ; f = 1: slot 4
+        sty hpc4
+hpEa: lda spanL              ; X = L + r + 1
+        sec
+        adc hpR
+        tax
+        ldy hcur
+        lda errv
+        clc
+hpJa: jmp isYa1            ; PATCHED (low byte): the slot to start in
+;@@HFPC-END

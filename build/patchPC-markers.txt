@@ -1,0 +1,3 @@
+rep(String.raw`asm = asm.replace(/^;@@(HFIS|OLDIS)-BEGIN\n([\s\S]*?)^;@@\1-END\n/gm, (_, nm, body) => (nm === 'HFIS') === HFSPAN ? body : '');`,
+    String.raw`asm = asm.replace(/^;@@(HFIS|OLDIS|HFPC)-BEGIN\n([\s\S]*?)^;@@\1-END\n/gm, (_, nm, body) => (nm === 'HFPC' ? HFPC : nm === 'HFIS' ? HFSPAN && !HFPC : !HFSPAN) ? body : '');` + '\n' +
+    String.raw`asm = asm.replace(/^;@@NOPC-BEGIN\n([\s\S]*?)^;@@NOPC-END\n/gm, (_, body) => HFPC ? '' : body);`);
