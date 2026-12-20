@@ -21,9 +21,7 @@ ${lbl}1:  lda dxv                 ; a = 1: dx >> 2
         jmp ${lbl}e
 ${lbl}2:  lda dxv                 ; a = 2: dx >> 1
         lsr
-${left ? `${lbl}e:  sta errv                ; the left cascade's down-counter u = dx - 1 - err starts at q` : `${lbl}e:  eor #$ff                ; the line FALLS: the error starts at dx - 1 - q
-        clc
-        adc dxv
+${left ? `${lbl}e:  sta errv                ; the left cascade's down-counter u = dx - 1 - err starts at q` : `${lbl}e:  eor #$ff                ; e = err - dx = (dx - 1 - q) - dx = -1 - q = NOT q (see the cascade)
         sta errv`}
         lda colH,${ix}
         sta hcur                ; the high end's height
@@ -59,52 +57,35 @@ hpEa:   ldx hpR                 ; X = R + 3 - r
         sec                     ; the cascade runs with carry SET
 hpJa:   jmp isYa1               ; PATCHED (low byte): the slot to start in
 `;
-const tail = (d, D) => `hpT${d}:  lda hpB                 ; the bottoms' bound
-        sta isCF${d}+1
-        sta isCS${d}+1
-        lda dxv                 ; the error compares against this
-        sta isX${d}1+1
-        sta isX${d}2+1
-        sta isX${d}3+1
-        sta isX${d}4+1
+const tail = () => `hpTd:  lda hpB                 ; the bottom's bound
+        sta isCFd+1
         ldx hpR
-        lda hpEnt${D},x         ; the slot that starts the first group: 4 - r (the low byte of a jmp: the four slots share a page)
-        sta hpJ${d}+1
+        lda hpEntD,x            ; the slot that starts the first group: 4 - r (the low byte of a jmp: the four slots share a page)
+        sta hpJd+1
         ldx hpN                 ; X = n
         ldy hpN
         iny                     ; Y = n + 1
-        stx isY${d}1+1
-        stx isY${d}2+1
-        stx isY${d}3+1
-        stx isY${d}4+1
-        stx dyv
-        stx hpc2
-        stx hpc3
-        stx hpc4
-        lda hpF                 ; the pattern for f (the counter starts at 0 in slot 1)
+        stx isYd1+1             ; the adc steps: n, or n + 1 where the quarter-bit counter carries
+        stx isYd2+1
+        stx isYd3+1
+        stx isYd4+1
+        lda hpF
         and #$03
-        beq hpE${d}
+        beq hpEd
         cmp #$02
-        bcc hpP${d}1
-        beq hpP${d}2
-        sty isY${d}3+1          ; f = 3: slots 3, 2 and 4 add n + 1
-        sty hpc3
-hpP${d}2: sty isY${d}2+1         ; f = 2: slots 2 and 4
-        sty hpc2
-hpP${d}1: sty isY${d}4+1         ; f = 1: slot 4
-        sty hpc4
-${d === 'd' ? `hpE${d}: lda spanL              ; X = L + r + 1 (the first group's X)
+        bcc hpPd1
+        beq hpPd2
+        sty isYd3+1             ; f = 3: slots 3, 2 and 4 step n + 1
+hpPd2:  sty isYd2+1             ; f = 2: slots 2 and 4
+hpPd1:  sty isYd4+1             ; f = 1: slot 4
+hpEd:   lda spanL               ; X = L + r + 1 (the first group's X)
         sec
         adc hpR
-        tax` : `hpE${d}: ldx hpR                 ; X = R + 3 - r
-        lda hpRevT,x
-        clc
-        adc spanR
-        tax`}
+        tax
         ldy hcur
         lda errv
-        clc
-hpJ${d}: jmp isY${d}1            ; PATCHED (low byte): the slot to start in
+        clc                     ; the cascade runs with carry CLEAR
+hpJd:   jmp isYd1               ; PATCHED (low byte): the slot to start in
 `;
 const out = `;@@HFPC-BEGIN
         ; ---- HFPC=1 + the VANISHING POINT: the integer Bresenham's loop, the quarter pixels in the PATCHES ----
@@ -180,7 +161,7 @@ hpRn:   ldx spanR               ; the plain line from L: r = (W - 2) & 3, the bo
         sbc #$02
         and #$03
         sta hpR
-${qBlock('hpQd', 'y')}${tail('d', 'D')}        ; ---- R is the high end: the line falls to the left ----
+${qBlock('hpQd', 'y')}${tail()}        ; ---- R is the high end: the line falls to the left ----
 hpLw:   sec
         lda colHF,x
         sbc colHF,y

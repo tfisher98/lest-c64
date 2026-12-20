@@ -27,6 +27,31 @@ isCFa:  cpx #$00                ; PATCHED to the bound: more groups? (carry set:
         \${IS_EXIT()}            ; the last group is whole: the end of the span
 \${[1, 2, 3, 4].map(slow).join('\\n')}\`;
 };
+// HFPC's RIGHT-going cascade (the line falls from the high end at L, rightward): the mirror image. Its error is kept as e = err - dx (always
+// negative, as a byte: 256 - dx .. 255), so the CARRY out of "adc #step" IS the pixel step (err + step >= dx): no cmp against dx and no 9th bit.
+// Carry is CLEAR all through the fast path (a non-carrying adc leaves it clear) and the group's bottom test -- X < the bound, "cpx; bcc" -- leaves
+// it clear, so no clc/sec anywhere. The step stub's "sbc dxv" runs with carry set (from the adc) and loops while the result is still >= 0.
+const iscLoopR = () => {
+  const fast = k => \`isYd\${k}:  adc #$00                ; PATCHED to this column's step, n or n + 1: the CARRY is a pixel step
+        bcs issd\${k}            ; a step: out of line
+iswd\${k}:
+\${stoK(k)}\`;
+  const slow = k => \`issd\${k}:  sbc dxv                 ; (carry set) e -= dx: a pixel
+        dey
+        bcs issd\${k}            ; still >= 0: another
+        bcc iswd\${k}            ; always (carry clear)\`;
+  return \`isFTd:
+\${[1, 2, 3, 4].map(fast).join('\\n')}
+        inx
+        inx
+        inx
+        inx                     ; past the group's four columns (stored at colHs+1..4,x)
+isCFd:  cpx #$00                ; PATCHED to the bound: more groups? (carry clear: as the adc's need)
+        bcc isFTd
+        \${IS_EXIT()}            ; the last group is whole: the end of the span
+\${[1, 2, 3, 4].map(slow).join('\\n')}\`;
+};
 const iscLoop = (d, step, tail) => {
 `);
 rep("${iscLoop('a', 'iny', 'isA1')}", "${HFPC ? iscLoopL() : iscLoop('a', 'iny', 'isA1')}");
+rep("${iscLoop('d', 'dey', 'isD1')}", "${HFPC ? iscLoopR() : iscLoop('d', 'dey', 'isD1')}");

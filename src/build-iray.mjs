@@ -3316,6 +3316,30 @@ isCFa:  cpx #$00                ; PATCHED to the bound: more groups? (carry set:
         ${IS_EXIT()}            ; the last group is whole: the end of the span
 ${[1, 2, 3, 4].map(slow).join('\n')}`;
 };
+// HFPC's RIGHT-going cascade (the line falls from the high end at L, rightward): the mirror image. Its error is kept as e = err - dx (always
+// negative, as a byte: 256 - dx .. 255), so the CARRY out of "adc #step" IS the pixel step (err + step >= dx): no cmp against dx and no 9th bit.
+// Carry is CLEAR all through the fast path (a non-carrying adc leaves it clear) and the group's bottom test -- X < the bound, "cpx; bcc" -- leaves
+// it clear, so no clc/sec anywhere. The step stub's "sbc dxv" runs with carry set (from the adc) and loops while the result is still >= 0.
+const iscLoopR = () => {
+  const fast = k => `isYd${k}:  adc #$00                ; PATCHED to this column's step, n or n + 1: the CARRY is a pixel step
+        bcs issd${k}            ; a step: out of line
+iswd${k}:
+${stoK(k)}`;
+  const slow = k => `issd${k}:  sbc dxv                 ; (carry set) e -= dx: a pixel
+        dey
+        bcs issd${k}            ; still >= 0: another
+        bcc iswd${k}            ; always (carry clear)`;
+  return `isFTd:
+${[1, 2, 3, 4].map(fast).join('\n')}
+        inx
+        inx
+        inx
+        inx                     ; past the group's four columns (stored at colHs+1..4,x)
+isCFd:  cpx #$00                ; PATCHED to the bound: more groups? (carry clear: as the adc's need)
+        bcc isFTd
+        ${IS_EXIT()}            ; the last group is whole: the end of the span
+${[1, 2, 3, 4].map(slow).join('\n')}`;
+};
 const iscLoop = (d, step, tail) => {
   // The fast cascade's dyv and dxv are IMMEDIATES, patched once a span (isLim): 2 cycles a
   // column less than the zero-page reads, for ~38 cycles a span. The slow cascade and the 9th-bit
@@ -15990,54 +16014,39 @@ hpQd1:  lda dxv                 ; a = 1: dx >> 2
         jmp hpQde
 hpQd2:  lda dxv                 ; a = 2: dx >> 1
         lsr
-hpQde:  eor #$ff                ; the line FALLS: the error starts at dx - 1 - q
-        clc
-        adc dxv
+hpQde:  eor #$ff                ; e = err - dx = (dx - 1 - q) - dx = -1 - q = NOT q (see the cascade)
         sta errv
         lda colH,y
         sta hcur                ; the high end's height
-hpTd:  lda hpB                 ; the bottoms' bound
+hpTd:  lda hpB                 ; the bottom's bound
         sta isCFd+1
-        sta isCSd+1
-        lda dxv                 ; the error compares against this
-        sta isXd1+1
-        sta isXd2+1
-        sta isXd3+1
-        sta isXd4+1
         ldx hpR
-        lda hpEntD,x         ; the slot that starts the first group: 4 - r (the low byte of a jmp: the four slots share a page)
+        lda hpEntD,x            ; the slot that starts the first group: 4 - r (the low byte of a jmp: the four slots share a page)
         sta hpJd+1
         ldx hpN                 ; X = n
         ldy hpN
         iny                     ; Y = n + 1
-        stx isYd1+1
+        stx isYd1+1             ; the adc steps: n, or n + 1 where the quarter-bit counter carries
         stx isYd2+1
         stx isYd3+1
         stx isYd4+1
-        stx dyv
-        stx hpc2
-        stx hpc3
-        stx hpc4
-        lda hpF                 ; the pattern for f (the counter starts at 0 in slot 1)
+        lda hpF
         and #$03
         beq hpEd
         cmp #$02
         bcc hpPd1
         beq hpPd2
-        sty isYd3+1          ; f = 3: slots 3, 2 and 4 add n + 1
-        sty hpc3
-hpPd2: sty isYd2+1         ; f = 2: slots 2 and 4
-        sty hpc2
-hpPd1: sty isYd4+1         ; f = 1: slot 4
-        sty hpc4
-hpEd: lda spanL              ; X = L + r + 1 (the first group's X)
+        sty isYd3+1             ; f = 3: slots 3, 2 and 4 step n + 1
+hpPd2:  sty isYd2+1             ; f = 2: slots 2 and 4
+hpPd1:  sty isYd4+1             ; f = 1: slot 4
+hpEd:   lda spanL               ; X = L + r + 1 (the first group's X)
         sec
         adc hpR
         tax
         ldy hcur
         lda errv
-        clc
-hpJd: jmp isYd1            ; PATCHED (low byte): the slot to start in
+        clc                     ; the cascade runs with carry CLEAR
+hpJd:   jmp isYd1               ; PATCHED (low byte): the slot to start in
         ; ---- R is the high end: the line falls to the left ----
 hpLw:   sec
         lda colHF,x
@@ -16449,7 +16458,7 @@ isDhi: sec
         bcc isDWr
         bcs isDsb           ; always
 ;@@NOPC-END
-${iscLoop('d', 'dey', 'isD1')}
+${HFPC ? iscLoopR() : iscLoop('d', 'dey', 'isD1')}
 ` : `${SHYCOL ? `        ; SHYCOL: A carries err from column to column, so the group's bounds test may not
         ; touch it. "x + 4 < spanR" becomes "x < spanR - 4" against an immediate patched once
         ; per span; spanR < 4 patches 0, which no X is below. Falling through leaves carry

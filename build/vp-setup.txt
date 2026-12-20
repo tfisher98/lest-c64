@@ -91,54 +91,39 @@ hpQd1:  lda dxv                 ; a = 1: dx >> 2
         jmp hpQde
 hpQd2:  lda dxv                 ; a = 2: dx >> 1
         lsr
-hpQde:  eor #$ff                ; the line FALLS: the error starts at dx - 1 - q
-        clc
-        adc dxv
+hpQde:  eor #$ff                ; e = err - dx = (dx - 1 - q) - dx = -1 - q = NOT q (see the cascade)
         sta errv
         lda colH,y
         sta hcur                ; the high end's height
-hpTd:  lda hpB                 ; the bottoms' bound
+hpTd:  lda hpB                 ; the bottom's bound
         sta isCFd+1
-        sta isCSd+1
-        lda dxv                 ; the error compares against this
-        sta isXd1+1
-        sta isXd2+1
-        sta isXd3+1
-        sta isXd4+1
         ldx hpR
-        lda hpEntD,x         ; the slot that starts the first group: 4 - r (the low byte of a jmp: the four slots share a page)
+        lda hpEntD,x            ; the slot that starts the first group: 4 - r (the low byte of a jmp: the four slots share a page)
         sta hpJd+1
         ldx hpN                 ; X = n
         ldy hpN
         iny                     ; Y = n + 1
-        stx isYd1+1
+        stx isYd1+1             ; the adc steps: n, or n + 1 where the quarter-bit counter carries
         stx isYd2+1
         stx isYd3+1
         stx isYd4+1
-        stx dyv
-        stx hpc2
-        stx hpc3
-        stx hpc4
-        lda hpF                 ; the pattern for f (the counter starts at 0 in slot 1)
+        lda hpF
         and #$03
         beq hpEd
         cmp #$02
         bcc hpPd1
         beq hpPd2
-        sty isYd3+1          ; f = 3: slots 3, 2 and 4 add n + 1
-        sty hpc3
-hpPd2: sty isYd2+1         ; f = 2: slots 2 and 4
-        sty hpc2
-hpPd1: sty isYd4+1         ; f = 1: slot 4
-        sty hpc4
-hpEd: lda spanL              ; X = L + r + 1 (the first group's X)
+        sty isYd3+1             ; f = 3: slots 3, 2 and 4 step n + 1
+hpPd2:  sty isYd2+1             ; f = 2: slots 2 and 4
+hpPd1:  sty isYd4+1             ; f = 1: slot 4
+hpEd:   lda spanL               ; X = L + r + 1 (the first group's X)
         sec
         adc hpR
         tax
         ldy hcur
         lda errv
-        clc
-hpJd: jmp isYd1            ; PATCHED (low byte): the slot to start in
+        clc                     ; the cascade runs with carry CLEAR
+hpJd:   jmp isYd1               ; PATCHED (low byte): the slot to start in
         ; ---- R is the high end: the line falls to the left ----
 hpLw:   sec
         lda colHF,x
