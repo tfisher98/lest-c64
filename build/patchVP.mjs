@@ -25,6 +25,19 @@ const rep = (a, b) => { const i = t.indexOf(a); if (i < 0) throw new Error('miss
     "` : `hfCnt");
 }
 eval(fs.readFileSync('build/vp-sec3.txt', 'utf8'));
+// HFFIT (default on): the row's log, LF[y], is the MEAN over the row's own distances of (the true K - m), not the log at the row's centre
+// less a bias: m (the three bits below the row) adds one eighth a step, but the log's own slope across a row is 0.9..1.8 eighths, so the
+// centre is the wrong place to pin it (build/hlooks.mjs: the model, 9412 -> 8898 returns with the code unchanged)
+rep("  const LF = [...Array(HROWS)].map((_, y) => Math.max(0, Math.round(8 * lgk(hJofY(y) + hBinW(y) / 2)) + HF_BIAS));",
+"  let LF;\n" +
+"  if (process.env.HFFIT !== '0') { const sum = new Float64Array(HROWS), cnt = new Float64Array(HROWS);\n" +
+"    for (let d = 1; d < 24 * 256; d++) { const H = d >> 8, Lo = d & 255, sh = HZSHIFT(H), y = HZBASE[H] | (Lo >> sh), m = (Lo >> (sh - 3)) & 7; sum[y] += 8 * lgk(d / 8) - m; cnt[y]++; }\n" +
+"    LF = [...Array(HROWS)].map((_, y) => cnt[y] ? Math.max(0, Math.round(sum[y] / cnt[y])) : 0);\n" +
+"  } else LF = [...Array(HROWS)].map((_, y) => Math.max(0, Math.round(8 * lgk(hJofY(y) + hBinW(y) / 2)) + HF_BIAS));");
+// (tried and dropped: the lookup's stores with V in Y and X for the column -- 2 cycles a cast, 2 bytes less, which tips the compaction's hot-loop
+// padding into an oscillation that never settles; the gain is 16 cycles a frame)
+// HFRAC=3 (the linear lookup) can take the vanishing-point span too: the span only reads colH and colHF
+rep("const HFPC = process.env.HFRAC === '2' && process.env.HFPC === '1';", "const HFPC = (process.env.HFRAC === '2' || process.env.HFRAC === '3') && process.env.HFPC === '1';");
 // 4. the tables
 rep("hpEntA: !byte <isYa4,<isYa3,<isYa2,<isYa1\nhpEntD: !byte <isYd4,<isYd3,<isYd2,<isYd1\n",
   "; the tables of the four-slot cycle, rotated to start at r = 2 and one entry longer: indexed by W & 3 (the plain line: r = (W - 2) & 3) or (W & 3) + 1 (the vanishing point's: r = (W - 1) & 3)\n" +

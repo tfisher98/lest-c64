@@ -156,6 +156,9 @@ if (process.env.HEAT) { await import('./heat.mjs').then(m => m.heat({ cache, PAT
     'plain': fillAsmVP(globalThis.LK ?? lookAsb, false),
     'vp': fillAsmVP(lookAsb),
     'vp+eps': fillAsmVP(lookAsb, true, false, 8) }) })); process.exit(0); }
+if (process.env.HLOOKS) { const { LOOKS, accuracy } = await import('./hlooks.mjs'); globalThis.DXMAX = 255;
+  for (const [nm, look] of Object.entries(LOOKS)) { const a = accuracy(look); console.log('-- ' + nm + ': mean|err| ' + a.mean.toFixed(3) + ' rms ' + a.rms.toFixed(3) + ' worst ' + a.worst.toFixed(2) + ' (over .5px ' + (100 * a.over).toFixed(1) + '%)'); run('   asm vp, geo: ' + nm, fillAsmVP(look, true, false, 0, false, true)); }
+  process.exit(0); }
 run('upstream main (whole pixel)', fillMain);
 run('EXACT heights (the floor)', (f, a, b, sd, h) => { for (let i = a; i <= b; i++) h[i] = Math.round(f.ex[i]); });
 for (const [ln, look] of [['perfect-quarter lookup', lookPerf], ['as-built lookup', lookAsb]]) {
