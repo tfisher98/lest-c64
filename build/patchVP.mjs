@@ -17,19 +17,22 @@ const rep = (a, b) => { const i = t.indexOf(a); if (i < 0) throw new Error('miss
   if (!re.test(t)) throw new Error('no zp block');
   t = t.replace(re, () => "${HFPC ? `hpN     = $d6                   ; HFPC (interpSpan's setup; no split, so the split's cells are free): the line's step, whole pixels (n)\n" +
     "hpF     = $d7                   ;   and its quarter bits\n" +
-    "hpB     = $d8                   ;   the bottoms' bound (and a temporary)\n" +
-    "hpV     = $d9                   ;   this span's vanishing column + 48 (0: none in reach)\n" +
-    "vpA     = $da                   ;   the FRAME's: the vanishing column + 48 of the faces whose runPFT bit 6 is clear (0: none in reach)\n" +
-    "hpR     = $db                   ;   r: the first group's columns, less one\n" +
-    "vpB     = $dd                   ;   ... and of the faces whose bit 6 is set\n" +
-    "hpc2    = $df                   ;   the slow cascade's adc operands for slots 2..4 (slot 1's is dyv)\n" +
-    "hpc3    = $e7\n" +
-    "hpc4    = $e8\n" +
+    "vpAx    = $d8                   ;   the FRAME's: the axis (runPFT bit 6: $40 or 0) whose faces have the vanishing point\n" +
+    "dx3     = $d9                   ;   W & 3: the cyclic tables' index\n" +
+    "vpR     = $da                   ;   the FRAME's vanishing column, 0..201 (0 for one left of column 0: it is the right-going test's only)\n" +
+    "hpR     = $db                   ;   the first group's X\n" +
+    "vpN     = $dd                   ;   the FRAME's vanishing column negated, as a byte (the left-going test's: R + vpN = R - vp)\n" +
     "` : `hfCnt");
 }
 eval(fs.readFileSync('build/vp-sec3.txt', 'utf8'));
 // 4. the tables
-rep("hpEntD: !byte <isYd4,<isYd3,<isYd2,<isYd1\n", "hpEntD: !byte <isYd4,<isYd3,<isYd2,<isYd1\nhpRevT: !byte 2,1,0,255\nvpT:    ${chunk(VPTAB, 32).trim()}\n");
+rep("hpEntA: !byte <isYa4,<isYa3,<isYa2,<isYa1\nhpEntD: !byte <isYd4,<isYd3,<isYd2,<isYd1\n",
+  "; the tables of the four-slot cycle, rotated to start at r = 2 and one entry longer: indexed by W & 3 (the plain line: r = (W - 2) & 3) or (W & 3) + 1 (the vanishing point's: r = (W - 1) & 3)\n" +
+  "hpEntA: !byte <isYa2,<isYa1,<isYa4,<isYa3,<isYa2    ; the slot that starts the first group: 4 - r\n" +
+  "hpEntD: !byte <isYd2,<isYd1,<isYd4,<isYd3,<isYd2\n" +
+  "hpRA:   !byte 2,3,0,1,2                              ; r: the right-going first X is L + r + 1\n" +
+  "hpRD:   !byte 0,255,2,1,0                            ; 2 - r, as a byte: the left-going first X is R + 3 - r (the carry adds the 1)\n" +
+  "vpT:    ${chunk(VPTAB, 32).trim()}\n");
 // 5. once a frame: the vanishing columns
 rep("        lda #$00                ; explicit: the clears above leave A holding their own fill\n        sta nbnd\n",
 `\${HFPC ? \`        ; ---- HFPC: the faces' vanishing columns, once a frame (see interpSpan's header) ----
@@ -47,23 +50,35 @@ rep("        lda #$00                ; explicit: the clears above leave A holdin
         rol                     ; C = bit 7 of uL; A bit 0 = bit 8 of u
         and #$01
         adc #$00                ; 0, 2: they agree (the y-plane walls); 1: they differ
-        lsr                     ; C = they differ
+        lsr                     ; C = they differ: the x-plane faces (runPFT bit 6 clear) have the vanishing point; clear: the y-plane's
+        php
         txa
         bpl hpVp                ; theta >= 0: the table
-        eor #$ff                ; theta < 0: k = 256 - uL, vb = 255 - vpT[k] (the table's odd symmetry)
+        eor #$ff                ; theta < 0: k = 256 - uL, vp = 159 - vpT[k] (the table's odd symmetry, about column 79.5)
         tax
         lda vpT+1,x
+        sec
+        sbc #$9f                ; T - 159 = -vp, as a byte
+        sta vpN
+        bcs hpVz                ; vp <= 0: left of the screen (or its edge)
         eor #$ff
-        bne hpVq                ; always (vb is 6..249)
+        adc #$01                ; (C clear) 256 - vpN = vp
+        bcc hpVr                ; always
+hpVz:   lda #$00
+        beq hpVr                ; always
 hpVp:   lda vpT,x
-hpVq:   ldx #$00
-        bcs hpVx
-        stx vpA                 ; the x-plane faces have none
-        sta vpB
-        beq hpVd                ; always (Z from the ldx #$00)
-hpVx:   sta vpA
-        stx vpB
-hpVd:
+        sta vpR
+        eor #$ff
+        sec
+        adc #$00                ; 256 - vp
+        sta vpN
+        bcc hpVf                ; always (it is 55..176)
+hpVr:   sta vpR
+hpVf:   plp                     ; C = they differ
+        lda #$40
+        bcc hpVa
+        lda #$00
+hpVa:   sta vpAx
 \` : ''}        lda #$00                ; explicit: the clears above leave A holding their own fill
         sta nbnd
 `);

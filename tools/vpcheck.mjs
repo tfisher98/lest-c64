@@ -33,16 +33,17 @@ for (let k = 0; k <= last; k++) {
   if (!want.has(k)) continue;
   const H = await block(SYMS.colH, NLOG), F = await block(SYMS.colHF, NLOG), ID = await block(SYMS.faceIdT, NLOG), PF = await block(SYMS.runPFT, 256);
   const zp = await block(0, 256), paq = (await block(SYMS.paqL, 1))[0] | ((zp[SYMS.paqH] & 3) << 8);
-  const vpA = zp[SYMS.vpA], vpB = zp[SYMS.vpB];
+  const vpR = zp[SYMS.vpR], vpN = zp[SYMS.vpN], vpAx = zp[SYMS.vpAx];
   // the model's own vanishing columns from the angle
-  const vpOf = base => { let th = (base - paq) % 512; if (th >= 256) th -= 512; if (th < -256) th += 512; if (th < -128 || th > 127) return 0;
-    return Math.max(1, Math.min(255, Math.round(CTR + Math.tan(th / 1024 * 2 * Math.PI) / TANHALF * CTR) + 48)); };
-  T.vbChk++; if (vpOf(256) !== vpA || vpOf(0) !== vpB) { T.vbBad++; console.log(`frame ${k}: paq ${paq} vpA ${vpA} vpB ${vpB} expected ${vpOf(256)} ${vpOf(0)}`); }
+  const vpOf = base => { let th = (base - paq) % 512; if (th >= 256) th -= 512; if (th < -256) th += 512; if (th < -128 || th > 127) return null;
+    return Math.round(CTR + Math.tan(th / 1024 * 2 * Math.PI) / TANHALF * CTR); };
+  const e0 = vpOf(0), e256 = vpOf(256), expAx = e0 !== null ? 0x40 : 0, expVp = e0 !== null ? e0 : e256;
+  T.vbChk++; if (expVp === null || vpAx !== expAx || vpR !== Math.max(expVp, 0) || vpN !== ((-expVp) & 255)) { T.vbBad++; console.log(`frame ${k}: paq ${paq} vpAx ${vpAx} vpR ${vpR} vpN ${vpN} expected ${expAx} ${Math.max(expVp, 0)} ${(-expVp) & 255}`); }
   const nb = zp[SYMS.nbnd], BN = await block(SYMS.bndT, Math.max(nb, 1)), starts = [0, ...Array.from(BN).slice(0, nb)];
   for (let si = 0; si < starts.length; si++) { const a = starts[si], b = (si + 1 < starts.length ? starts[si + 1] : NLOG) - 1; if (b < a) continue;
-    if (process.env.DUMP) console.log(`  run ${a}..${b} id ${ID[a]} axis ${(PF[ID[a]] >> 6) & 1} PF ${PF[ID[a]].toString(16)} V ${4 * H[a] + F[a]} .. ${4 * H[b] + F[b]}  vpA ${vpA} vpB ${vpB}`);
+    if (process.env.DUMP) console.log(`  run ${a}..${b} id ${ID[a]} axis ${(PF[ID[a]] >> 6) & 1} PF ${PF[ID[a]].toString(16)} V ${4 * H[a] + F[a]} .. ${4 * H[b] + F[b]}  vpAx ${vpAx} vpR ${vpR} vpN ${vpN}`);
     if (b - a >= 2) { T.runs++;
-      const V = c => 4 * H[c] + F[c], axis = (PF[ID[a]] >> 6) & 1, vb = axis ? vpB : vpA, vp = vb ? vb - 48 : null;
+      const V = c => 4 * H[c] + F[c], axis = (PF[ID[a]] >> 6) & 1, vp = (PF[ID[a]] & 0x40) === vpAx ? (vpR > 0 ? vpR : -vpN) : null;
       const hiEnd = V(a) >= V(b) ? a : b, loEnd = hiEnd === a ? b : a;
       const useVp = vp !== null && (vp - hiEnd) * (loEnd - hiEnd) > 0 && Math.abs(vp - hiEnd) > Math.abs(loEnd - hiEnd);
       const lo = useVp ? (hiEnd === a ? a + 1 : a) : a + 1, hi = useVp ? (hiEnd === a ? b : b - 1) : b - 1;   // the columns the loop wrote

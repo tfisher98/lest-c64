@@ -1,0 +1,28 @@
+  ZERO PAGE     0 buffers (0 B of 0 free) promoted: ~0 B of code saved, 0 B left
+  fall-through merges: 114 runs -> 114
+  hot-loop splits: 0 run(s) split so a hot loop heads its own
+  hot loop pmCl..ecJ: pad 0 -> 18 bytes before the run
+  hot loop slA0..rfNext: pad 0 -> 42 bytes before the run
+  hot loop irq..irqTk: pad 0 -> 112 bytes before the run
+  hot loop asLp: pad 0 -> 93 bytes before the run
+  pass 1: hot-loop padding added, going again
+  hot loop irq..irqTk: pad 112 -> 109 bytes before the run
+  hot loop asLp: pad 93 -> 96 bytes before the run
+  pass 2: 1 run(s) changed size, going again
+  hot loop irq..irqTk: pad 109 -> 112 bytes before the run
+  hot loop asLp: pad 96 -> 90 bytes before the run
+  pass 3: 1 run(s) changed size, going again
+  hot loop asLp: pad 90 -> 93 bytes before the run
+  pass 4: 1 run(s) changed size, going again
+  pass 5: sizes settled
+runs: 114  (28 code, 86 data)
+  ENGINE CODE   $0801-$58cd   20420 bytes  (+265 alignment padding)
+  DATA TABLES   $7686-$bfff   18641 bytes  (+169 alignment padding)
+  ARENA         $58ce-$7685   7608 bytes = 7.4K
+  assembled: org $801 end $c000
+  RAM SCRATCH   155 buffers = 1647 bytes (was 6400 page-rounded)
+                15 exactly sized, 9 indexed (sized by the gap to the next)
+  ARENA SPENT   5496 bytes to RAM scratch: 1456 of buffers + 4040 of page-alignment rounding (0 of them page-aligned)
+  PADDING       434 bytes of alignment slack -> 191 used by scratch, 243 left over (fragmented inside the sections, not usable for a level)
+  ===> LEVEL ARENA  2112 bytes, of which 1792 are page-aligned = 7 slot pages (320 B of sub-page edge -> more scratch room)
+  rehomed 155 of 155 RAM buffers; the compacted source assembles with them in place ($801-$c000)

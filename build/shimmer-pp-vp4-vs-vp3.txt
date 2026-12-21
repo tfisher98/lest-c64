@@ -1,0 +1,146 @@
+  1/240  2/240  3/240  4/240  5/240  6/240  7/240  8/240  9/240  10/240  11/240  12/240  13/240  14/240  15/240  16/240  17/240  18/240  19/240  20/240  21/240  22/240  23/240  24/240  25/240  26/240  27/240  28/240  29/240  30/240  31/240  32/240  33/240  34/240  35/240  36/240  37/240  38/240  39/240  40/240  41/240  42/240  43/240  44/240  45/240  46/240  47/240  48/240  49/240  50/240  51/240  52/240  53/240  54/240  55/240  56/240  57/240  58/240  59/240  60/240  61/240  62/240  63/240  64/240  65/240  66/240  67/240  68/240  69/240  70/240  71/240  72/240  73/240  74/240  75/240  76/240  77/240  78/240  79/240  80/240  81/240  82/240  83/240  84/240  85/240  86/240  87/240  88/240  89/240  90/240  91/240  92/240  93/240  94/240  95/240  96/240  97/240  98/240  99/240  100/240  101/240  102/240  103/240  104/240  105/240  106/240  107/240  108/240  109/240  110/240  111/240  112/240  113/240  114/240  115/240  116/240  117/240  118/240  119/240  120/240  121/240  122/240  123/240  124/240  125/240  126/240  127/240  128/240  129/240  130/240  131/240  132/240  133/240  134/240  135/240  136/240  137/240  138/240  139/240  140/240  141/240  142/240  143/240  144/240  145/240  146/240  147/240  148/240  149/240  150/240  151/240  152/240  153/240  154/240  155/240  156/240  157/240  158/240  159/240  160/240  161/240  162/240  163/240  164/240  165/240  166/240  167/240  168/240  169/240  170/240  171/240  172/240  173/240  174/240  175/240  176/240  177/240  178/240  179/240  180/240  181/240  182/240  183/240  184/240  185/240  186/240  187/240  188/240  189/240  190/240  191/240  192/240  193/240  194/240  195/240  196/240  197/240  198/240  199/240  200/240  201/240  202/240  203/240  204/240  205/240  206/240  207/240  208/240  209/240  210/240  211/240  212/240  213/240  214/240  215/240  216/240  217/240  218/240  219/240  220/240  221/240  222/240  223/240  224/240  225/240  226/240  227/240  228/240  229/240  230/240  231/240  232/240  233/240  234/240  235/240  236/240  237/240  238/240  239/240  240/240LEFT OUT  level=5 mode=walkf move=left step=2 bench=100 px=0240 py=0660 pa=4a angfreeze=1: monitor reply to "m BASEHI" did not match /:[0-9a-f]{4}\s+([0-9a-f]{2})/i: "(C:$23c3) "
+LEFT OUT  level=5 mode=walkf move=left step=2 bench=100 px=02c0 py=0480 pa=3f angfreeze=1: stood still (a bump)
+LEFT OUT  level=8 mode=walkf move=left step=2 bench=100 px=0c70 py=0980 pa=bf angfreeze=1: monitor reply to "m BASEHI" did not match /:[0-9a-f]{4}\s+([0-9a-f]{2})/i: "(C:$23a5) "
+LEFT OUT  level=8 mode=walkf move=left step=2 bench=100 px=0870 py=0320 pa=80 angfreeze=1: stood still (a bump)
+LEFT OUT  level=8 mode=walkf move=right step=2 bench=100 px=0390 py=0990 pa=bf angfreeze=1: stood still (a bump)
+LEFT OUT  level=8 mode=walkf move=right step=2 bench=100 px=0f80 py=0980 pa=43 angfreeze=1: monitor reply to "m BASEHI" did not match /:[0-9a-f]{4}\s+([0-9a-f]{2})/i: "(C:$23a5) "
+LEFT OUT  level=8 mode=walkf move=left step=2 bench=100 px=0ce0 py=0170 pa=40 angfreeze=1: stood still (a bump)
+LEFT OUT  level=8 mode=walkf move=right step=2 bench=100 px=0e80 py=0980 pa=7f angfreeze=1: stood still (a bump)
+shimmer: main -> this tree, 112 paths (8 left out); returns within 8 frames, fewer is steadier
+
+              wall edges                 panel lines               seam jumps
+level 1         559 -> 559     +0.0%     7553 -> 7553    +0.0%    1816 -> 1816
+level 2         910 -> 910     +0.0%     4581 -> 4581    +0.0%    3529 -> 3529
+level 3         604 -> 604     +0.0%     5796 -> 5796    +0.0%    2696 -> 2696
+level 4        1162 -> 1162    +0.0%     3336 -> 3336    +0.0%    1456 -> 1456
+level 5         546 -> 546     +0.0%     8213 -> 8213    +0.0%    1358 -> 1358
+level 6        1210 -> 1210    +0.0%    14528 -> 14528   +0.0%     959 -> 959 
+level 7        1530 -> 1530    +0.0%    13026 -> 13026   +0.0%    1315 -> 1315
+level 8         374 -> 374     +0.0%     6193 -> 6193    +0.0%    1221 -> 1221
+level 9         730 -> 730     +0.0%     2025 -> 2025    +0.0%    2999 -> 2999
+level 10       1180 -> 1180    +0.0%    10764 -> 10764   +0.0%    1805 -> 1805
+
+walks          3008 -> 3008    +0.0%    15907 -> 15907   +0.0%    8644 -> 8644
+strafes left   3140 -> 3140    +0.0%    27838 -> 27838   +0.0%    4986 -> 4986
+strafes right   2657 -> 2657    +0.0%    32270 -> 32270   +0.0%    5524 -> 5524
+
+half A         4622 -> 4622    +0.0%    39238 -> 39238   +0.0%    9226 -> 9226
+half B (held out)   4183 -> 4183    +0.0%    36777 -> 36777   +0.0%    9928 -> 9928
+ALL            8805 -> 8805    +0.0%    76015 -> 76015   +0.0%    19154 -> 19154
+
+paths steadier / worse by 5%+:  wall edges 0 / 0    panel lines 0 / 0
+WALL EDGES MIXED: the halves or the path counts disagree -- no clear change
+
+PER PATH (wall edges), by change:
+   38 ->    38      0  L1 fwd   A  level=1 mode=walkf step=3 bench=80 px=0300 py=04b0 pa=44 angfreeze=1
+   22 ->    22      0  L1 fwd   B  level=1 mode=walkf step=3 bench=80 px=0d90 py=05b0 pa=41 angfreeze=1
+    0 ->     0      0  L1 left  A  level=1 mode=walkf move=left step=2 bench=100 px=14b0 py=0620 pa=fc angfreeze=1
+    4 ->     4      0  L1 left  B  level=1 mode=walkf move=left step=2 bench=100 px=1270 py=03b0 pa=7d angfreeze=1
+  102 ->   102      0  L1 right A  level=1 mode=walkf move=right step=2 bench=100 px=0490 py=0880 pa=7c angfreeze=1
+    5 ->     5      0  L1 right B  level=1 mode=walkf move=right step=2 bench=100 px=0d70 py=07d0 pa=7f angfreeze=1
+   80 ->    80      0  L1 fwd   A  level=1 mode=walkf step=3 bench=80 px=0180 py=0200 pa=0d angfreeze=1
+   54 ->    54      0  L1 fwd   B  level=1 mode=walkf step=3 bench=80 px=02a0 py=03f0 pa=42 angfreeze=1
+    0 ->     0      0  L1 left  A  level=1 mode=walkf move=left step=2 bench=100 px=1490 py=05c0 pa=fe angfreeze=1
+   90 ->    90      0  L1 left  B  level=1 mode=walkf move=left step=2 bench=100 px=02a0 py=0580 pa=43 angfreeze=1
+  136 ->   136      0  L1 right A  level=1 mode=walkf move=right step=2 bench=100 px=0460 py=0830 pa=7d angfreeze=1
+   28 ->    28      0  L1 right B  level=1 mode=walkf move=right step=2 bench=100 px=01d0 py=08f0 pa=b5 angfreeze=1
+    0 ->     0      0  L2 fwd   A  level=2 mode=walkf step=3 bench=80 px=0730 py=0560 pa=81 angfreeze=1
+  212 ->   212      0  L2 fwd   B  level=2 mode=walkf step=3 bench=80 px=0c60 py=0960 pa=c2 angfreeze=1
+  150 ->   150      0  L2 left  A  level=2 mode=walkf move=left step=2 bench=100 px=04c0 py=0500 pa=7b angfreeze=1
+   42 ->    42      0  L2 left  B  level=2 mode=walkf move=left step=2 bench=100 px=0200 py=0160 pa=7c angfreeze=1
+    6 ->     6      0  L2 right A  level=2 mode=walkf move=right step=2 bench=100 px=0d90 py=0150 pa=3f angfreeze=1
+   34 ->    34      0  L2 right B  level=2 mode=walkf move=right step=2 bench=100 px=0570 py=0550 pa=79 angfreeze=1
+    4 ->     4      0  L2 fwd   A  level=2 mode=walkf step=3 bench=80 px=0320 py=04f0 pa=47 angfreeze=1
+   16 ->    16      0  L2 fwd   B  level=2 mode=walkf step=3 bench=80 px=02a0 py=0480 pa=3f angfreeze=1
+  124 ->   124      0  L2 left  A  level=2 mode=walkf move=left step=2 bench=100 px=04d0 py=05f0 pa=bf angfreeze=1
+  232 ->   232      0  L2 left  B  level=2 mode=walkf move=left step=2 bench=100 px=0420 py=0910 pa=fd angfreeze=1
+   88 ->    88      0  L2 right A  level=2 mode=walkf move=right step=2 bench=100 px=0410 py=0610 pa=13 angfreeze=1
+    2 ->     2      0  L2 right B  level=2 mode=walkf move=right step=2 bench=100 px=02d0 py=0890 pa=ae angfreeze=1
+    2 ->     2      0  L3 fwd   A  level=3 mode=walkf step=3 bench=80 px=09b0 py=08f0 pa=c0 angfreeze=1
+   58 ->    58      0  L3 fwd   B  level=3 mode=walkf step=3 bench=80 px=04f0 py=01d0 pa=03 angfreeze=1
+  132 ->   132      0  L3 left  A  level=3 mode=walkf move=left step=2 bench=100 px=02b0 py=0810 pa=6a angfreeze=1
+  128 ->   128      0  L3 left  B  level=3 mode=walkf move=left step=2 bench=100 px=08d0 py=02c0 pa=3e angfreeze=1
+   16 ->    16      0  L3 right A  level=3 mode=walkf move=right step=2 bench=100 px=01c0 py=0440 pa=90 angfreeze=1
+   14 ->    14      0  L3 right B  level=3 mode=walkf move=right step=2 bench=100 px=04a0 py=0930 pa=00 angfreeze=1
+   48 ->    48      0  L3 fwd   A  level=3 mode=walkf step=3 bench=80 px=0340 py=0ba0 pa=c1 angfreeze=1
+    4 ->     4      0  L3 fwd   B  level=3 mode=walkf step=3 bench=80 px=01e0 py=0660 pa=d2 angfreeze=1
+   66 ->    66      0  L3 left  A  level=3 mode=walkf move=left step=2 bench=100 px=0a50 py=0420 pa=ea angfreeze=1
+    0 ->     0      0  L3 left  B  level=3 mode=walkf move=left step=2 bench=100 px=0c90 py=08d0 pa=81 angfreeze=1
+    0 ->     0      0  L3 right A  level=3 mode=walkf move=right step=2 bench=100 px=02b0 py=0b00 pa=88 angfreeze=1
+  136 ->   136      0  L3 right B  level=3 mode=walkf move=right step=2 bench=100 px=0840 py=02e0 pa=d6 angfreeze=1
+   42 ->    42      0  L4 fwd   A  level=4 mode=walkf step=3 bench=80 px=04c0 py=0720 pa=f7 angfreeze=1
+  170 ->   170      0  L4 fwd   B  level=4 mode=walkf step=3 bench=80 px=04d0 py=06c0 pa=be angfreeze=1
+  190 ->   190      0  L4 left  A  level=4 mode=walkf move=left step=2 bench=100 px=0820 py=04b0 pa=8c angfreeze=1
+   14 ->    14      0  L4 left  B  level=4 mode=walkf move=left step=2 bench=100 px=0790 py=0690 pa=7f angfreeze=1
+   96 ->    96      0  L4 right A  level=4 mode=walkf move=right step=2 bench=100 px=05d0 py=0750 pa=c4 angfreeze=1
+    0 ->     0      0  L4 right B  level=4 mode=walkf move=right step=2 bench=100 px=0670 py=0460 pa=e3 angfreeze=1
+  116 ->   116      0  L4 fwd   A  level=4 mode=walkf step=3 bench=80 px=0870 py=0870 pa=81 angfreeze=1
+   44 ->    44      0  L4 fwd   B  level=4 mode=walkf step=3 bench=80 px=0800 py=0890 pa=9d angfreeze=1
+  262 ->   262      0  L4 left  A  level=4 mode=walkf move=left step=2 bench=100 px=0590 py=0760 pa=03 angfreeze=1
+    0 ->     0      0  L4 left  B  level=4 mode=walkf move=left step=2 bench=100 px=0470 py=07b0 pa=80 angfreeze=1
+  228 ->   228      0  L4 right A  level=4 mode=walkf move=right step=2 bench=100 px=07e0 py=0830 pa=99 angfreeze=1
+    0 ->     0      0  L4 right B  level=4 mode=walkf move=right step=2 bench=100 px=0c90 py=08b0 pa=82 angfreeze=1
+   84 ->    84      0  L5 fwd   A  level=5 mode=walkf step=3 bench=80 px=01c0 py=0830 pa=01 angfreeze=1
+  122 ->   122      0  L5 fwd   B  level=5 mode=walkf step=3 bench=80 px=0b60 py=0660 pa=c2 angfreeze=1
+  146 ->   146      0  L5 left  A  level=5 mode=walkf move=left step=2 bench=100 px=0540 py=0780 pa=41 angfreeze=1
+    0 ->     0      0  L5 right A  level=5 mode=walkf move=right step=2 bench=100 px=0220 py=0730 pa=be angfreeze=1
+   56 ->    56      0  L5 right B  level=5 mode=walkf move=right step=2 bench=100 px=0220 py=0820 pa=bc angfreeze=1
+   20 ->    20      0  L5 fwd   A  level=5 mode=walkf step=3 bench=80 px=0f60 py=0750 pa=c1 angfreeze=1
+   14 ->    14      0  L5 fwd   B  level=5 mode=walkf step=3 bench=80 px=05b0 py=06b0 pa=81 angfreeze=1
+   98 ->    98      0  L5 left  A  level=5 mode=walkf move=left step=2 bench=100 px=0590 py=08b0 pa=c7 angfreeze=1
+    0 ->     0      0  L5 right A  level=5 mode=walkf move=right step=2 bench=100 px=0a90 py=08a0 pa=bc angfreeze=1
+    6 ->     6      0  L5 right B  level=5 mode=walkf move=right step=2 bench=100 px=04a0 py=06c0 pa=27 angfreeze=1
+   34 ->    34      0  L6 fwd   A  level=6 mode=walkf step=3 bench=80 px=0e20 py=09b0 pa=84 angfreeze=1
+    8 ->     8      0  L6 fwd   B  level=6 mode=walkf step=3 bench=80 px=05a0 py=0590 pa=bd angfreeze=1
+  196 ->   196      0  L6 left  A  level=6 mode=walkf move=left step=2 bench=100 px=0a90 py=0770 pa=fe angfreeze=1
+  260 ->   260      0  L6 left  B  level=6 mode=walkf move=left step=2 bench=100 px=0b30 py=0760 pa=ff angfreeze=1
+    4 ->     4      0  L6 right A  level=6 mode=walkf move=right step=2 bench=100 px=0e50 py=0900 pa=3c angfreeze=1
+  120 ->   120      0  L6 right B  level=6 mode=walkf move=right step=2 bench=100 px=0e60 py=0180 pa=3c angfreeze=1
+   76 ->    76      0  L6 fwd   A  level=6 mode=walkf step=3 bench=80 px=0ac0 py=0760 pa=c0 angfreeze=1
+  244 ->   244      0  L6 fwd   B  level=6 mode=walkf step=3 bench=80 px=0b80 py=0950 pa=bf angfreeze=1
+   12 ->    12      0  L6 left  A  level=6 mode=walkf move=left step=2 bench=100 px=0350 py=0980 pa=00 angfreeze=1
+    0 ->     0      0  L6 left  B  level=6 mode=walkf move=left step=2 bench=100 px=05a0 py=07b0 pa=ff angfreeze=1
+  112 ->   112      0  L6 right A  level=6 mode=walkf move=right step=2 bench=100 px=0ad0 py=0690 pa=80 angfreeze=1
+  144 ->   144      0  L6 right B  level=6 mode=walkf move=right step=2 bench=100 px=0b40 py=03a0 pa=06 angfreeze=1
+   48 ->    48      0  L7 fwd   A  level=7 mode=walkf step=3 bench=80 px=0170 py=0530 pa=c1 angfreeze=1
+   66 ->    66      0  L7 fwd   B  level=7 mode=walkf step=3 bench=80 px=0180 py=09b0 pa=be angfreeze=1
+    0 ->     0      0  L7 left  A  level=7 mode=walkf move=left step=2 bench=100 px=0360 py=0a50 pa=43 angfreeze=1
+    2 ->     2      0  L7 left  B  level=7 mode=walkf move=left step=2 bench=100 px=0df0 py=0550 pa=be angfreeze=1
+  578 ->   578      0  L7 right A  level=7 mode=walkf move=right step=2 bench=100 px=0d70 py=0800 pa=40 angfreeze=1
+    0 ->     0      0  L7 right B  level=7 mode=walkf move=right step=2 bench=100 px=0180 py=0a40 pa=82 angfreeze=1
+  166 ->   166      0  L7 fwd   A  level=7 mode=walkf step=3 bench=80 px=0180 py=0790 pa=c0 angfreeze=1
+  148 ->   148      0  L7 fwd   B  level=7 mode=walkf step=3 bench=80 px=0ab0 py=0a50 pa=7f angfreeze=1
+   54 ->    54      0  L7 left  A  level=7 mode=walkf move=left step=2 bench=100 px=0dc0 py=0880 pa=c1 angfreeze=1
+  246 ->   246      0  L7 left  B  level=7 mode=walkf move=left step=2 bench=100 px=0890 py=05b0 pa=3e angfreeze=1
+  222 ->   222      0  L7 right A  level=7 mode=walkf move=right step=2 bench=100 px=0e00 py=07e0 pa=3f angfreeze=1
+    0 ->     0      0  L7 right B  level=7 mode=walkf move=right step=2 bench=100 px=0180 py=0540 pa=81 angfreeze=1
+   66 ->    66      0  L8 fwd   A  level=8 mode=walkf step=3 bench=80 px=07f0 py=0190 pa=80 angfreeze=1
+  118 ->   118      0  L8 fwd   B  level=8 mode=walkf step=3 bench=80 px=01b0 py=08a0 pa=bd angfreeze=1
+   66 ->    66      0  L8 fwd   A  level=8 mode=walkf step=3 bench=80 px=0e70 py=03b0 pa=3d angfreeze=1
+  114 ->   114      0  L8 fwd   B  level=8 mode=walkf step=3 bench=80 px=0ea0 py=0170 pa=43 angfreeze=1
+    0 ->     0      0  L8 left  B  level=8 mode=walkf move=left step=2 bench=100 px=0920 py=0970 pa=3c angfreeze=1
+   10 ->    10      0  L8 right A  level=8 mode=walkf move=right step=2 bench=100 px=0cb0 py=0550 pa=3c angfreeze=1
+    2 ->     2      0  L9 fwd   A  level=9 mode=walkf step=3 bench=80 px=0c30 py=08a0 pa=b7 angfreeze=1 svfreeze=1 noshock=1
+   32 ->    32      0  L9 fwd   B  level=9 mode=walkf step=3 bench=80 px=0eb0 py=09f0 pa=b6 angfreeze=1 svfreeze=1 noshock=1
+   36 ->    36      0  L9 left  A  level=9 mode=walkf move=left step=2 bench=100 px=0f50 py=06f0 pa=f8 angfreeze=1 svfreeze=1 noshock=1
+   74 ->    74      0  L9 left  B  level=9 mode=walkf move=left step=2 bench=100 px=0df0 py=09e0 pa=d8 angfreeze=1 svfreeze=1 noshock=1
+  230 ->   230      0  L9 right A  level=9 mode=walkf move=right step=2 bench=100 px=0c10 py=0920 pa=c4 angfreeze=1 svfreeze=1 noshock=1
+  128 ->   128      0  L9 right B  level=9 mode=walkf move=right step=2 bench=100 px=0b90 py=0760 pa=bc angfreeze=1 svfreeze=1 noshock=1
+   68 ->    68      0  L9 fwd   A  level=9 mode=walkf step=3 bench=80 px=0260 py=0410 pa=3d angfreeze=1 svfreeze=1 noshock=1
+   52 ->    52      0  L9 fwd   B  level=9 mode=walkf step=3 bench=80 px=0dc0 py=05a0 pa=42 angfreeze=1 svfreeze=1 noshock=1
+   22 ->    22      0  L9 left  A  level=9 mode=walkf move=left step=2 bench=100 px=0f20 py=0590 pa=d9 angfreeze=1 svfreeze=1 noshock=1
+   42 ->    42      0  L9 left  B  level=9 mode=walkf move=left step=2 bench=100 px=0d60 py=03b0 pa=7b angfreeze=1 svfreeze=1 noshock=1
+   10 ->    10      0  L9 right A  level=9 mode=walkf move=right step=2 bench=100 px=0b60 py=0580 pa=00 angfreeze=1 svfreeze=1 noshock=1
+   34 ->    34      0  L9 right B  level=9 mode=walkf move=right step=2 bench=100 px=0d80 py=09d0 pa=c3 angfreeze=1 svfreeze=1 noshock=1
+    0 ->     0      0  L10 fwd   A  level=10 mode=walkf step=3 bench=80 px=07d0 py=0640 pa=00 angfreeze=1
+  212 ->   212      0  L10 fwd   B  level=10 mode=walkf step=3 bench=80 px=0880 py=06c0 pa=42 angfreeze=1
+   40 ->    40      0  L10 left  A  level=10 mode=walkf move=left step=2 bench=100 px=06a0 py=0990 pa=c2 angfreeze=1
+  196 ->   196      0  L10 left  B  level=10 mode=walkf move=left step=2 bench=100 px=0380 py=05d0 pa=3c angfreeze=1
+   96 ->    96      0  L10 right A  level=10 mode=walkf move=right step=2 bench=100 px=0860 py=04d0 pa=fc angfreeze=1
+    2 ->     2      0  L10 right B  level=10 mode=walkf move=right step=2 bench=100 px=05a0 py=0640 pa=00 angfreeze=1
+  156 ->   156      0  L10 fwd   A  level=10 mode=walkf step=3 bench=80 px=0a00 py=0250 pa=7e angfreeze=1
+  182 ->   182      0  L10 fwd   B  level=10 mode=walkf step=3 bench=80 px=0570 py=05c0 pa=41 angfreeze=1
+   36 ->    36      0  L10 left  A  level=10 mode=walkf move=left step=2 bench=100 px=0570 py=07a0 pa=7e angfreeze=1
+  246 ->   246      0  L10 left  B  level=10 mode=walkf move=left step=2 bench=100 px=07f0 py=05d0 pa=bd angfreeze=1
+    8 ->     8      0  L10 right A  level=10 mode=walkf move=right step=2 bench=100 px=0b50 py=0c80 pa=80 angfreeze=1
+    6 ->     6      0  L10 right B  level=10 mode=walkf move=right step=2 bench=100 px=0600 py=0550 pa=c0 angfreeze=1

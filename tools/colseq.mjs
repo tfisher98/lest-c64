@@ -28,7 +28,7 @@ for (let k = 0; k < N; k++) {
   await cmd('x');
   const H = await block(SYMS.colH, 160), F = await block(SYMS.colHF, 160), zp = await block(0, 256), ID = await block(SYMS.faceIdT, 160);
   const nb = zp[SYMS.nbnd], BN = nb ? await block(SYMS.bndT, nb) : Buffer.alloc(0);
-  frames.push({ k, h: [...H], f: [...F], id: [...ID], bnd: [...BN], vpA: zp[SYMS.vpA], vpB: zp[SYMS.vpB], px: [zp[0x00], zp[0x01], zp[0x02], zp[0x03]] });
+  frames.push({ k, h: [...H], f: [...F], id: [...ID], bnd: [...BN], vpR: zp[SYMS.vpR], vpN: zp[SYMS.vpN], vpAx: zp[SYMS.vpAx], px: [zp[0x00], zp[0x01], zp[0x02], zp[0x03]] });
 }
 writeFileSync(OUT, JSON.stringify(frames));
 mon.close(); process.exit(0);

@@ -1,30 +1,30 @@
 // 3. the left-going cascade: both fall (dey), and the LEFT one counts a DOWN-counter with sbc, so carry set is its natural state
 rep("const iscLoop = (d, step, tail) => {\n",
-`// HFPC's vanishing columns: vb = round(column of the ray parallel to the wall) + 48, by theta = the wall's angle - the view's, in
+`// HFPC's vanishing columns: vp = round(column of the ray parallel to the wall), by theta = the wall's angle - the view's, in
 // quarter units, as a signed byte (-128..127: within 45 degrees, columns -42..201). The table holds theta = 0..128 only: tan is odd and
-// the columns are symmetric about 79.5, so vb(-theta) = 255 - vb(theta) (checked for every entry)
-const VPTAB = [...Array(129)].map((_, th) => { const col = CTR + Math.tan(th / 1024 * 2 * Math.PI) / TANHALF * CTR; return Math.max(1, Math.min(255, Math.round(col) + 48)); });
+// the columns are symmetric about 79.5, so vp(-theta) = 159 - vp(theta) (checked for every entry)
+const VPTAB = [...Array(129)].map((_, th) => Math.round(CTR + Math.tan(th / 1024 * 2 * Math.PI) / TANHALF * CTR));
 // HFPC's LEFT-going cascade (the line falls from the high end at R, leftward). Its error is kept as u = dx - 1 - err, counted DOWN:
 // "sbc #step" and a BORROW is a pixel step (u - step < 0), so there is no compare against dx, no 9th bit, and no second cascade; the step's
 // "adc dxv" brings u back (carry clear there, from the borrow) and loops while it is still short. Carry is SET all through the fast path
 // (a non-borrowing sbc leaves it set), and the group's bottom test -- X > the last column, "cpx; bcs" -- leaves it set, so no clc/sec anywhere.
 const iscLoopL = () => {
-  const fast = k => \`isYa\${k}:  sbc #$00                ; PATCHED to this column's step, n or n + 1: a BORROW is a pixel step
-        bcc issa\${k}            ; a step: out of line
-iswa\${k}:
+  const fast = k => \`isYd\${k}:  sbc #$00                ; PATCHED to this column's step, n or n + 1: a BORROW is a pixel step
+        bcc issd\${k}            ; a step: out of line
+iswd\${k}:
         !byte $9c,<colHs+\${4 - k},>colHs+\${4 - k}   ; = "sty colHs+\${4 - k},x" (SHY, undocumented -- see STY_COLH_X): the column X - \${k}\`;
-  const slow = k => \`issa\${k}:  adc dxv                 ; (carry clear, from the borrow) u += dx: a pixel
+  const slow = k => \`issd\${k}:  adc dxv                 ; (carry clear, from the borrow) u += dx: a pixel
         dey
-        bcc issa\${k}            ; still short of 0: another
-        bcs iswa\${k}            ; always (carry set)\`;
-  return \`isFTa:
+        bcc issd\${k}            ; still short of 0: another
+        bcs iswd\${k}            ; always (carry set)\`;
+  return \`isFTd:
 \${[1, 2, 3, 4].map(fast).join('\\n')}
         dex
         dex
         dex
         dex                     ; past the group's four columns (stored at colH-1..-4,x)
-isCFa:  cpx #$00                ; PATCHED to the bound: more groups? (carry set: as the sbc's need)
-        bcs isFTa
+isCFd:  cpx #$00                ; PATCHED to the bound: more groups? (carry set: as the sbc's need)
+        bcs isFTd
         \${IS_EXIT()}            ; the last group is whole: the end of the span
 \${[1, 2, 3, 4].map(slow).join('\\n')}\`;
 };
@@ -33,26 +33,26 @@ isCFa:  cpx #$00                ; PATCHED to the bound: more groups? (carry set:
 // Carry is CLEAR all through the fast path (a non-carrying adc leaves it clear) and the group's bottom test -- X < the bound, "cpx; bcc" -- leaves
 // it clear, so no clc/sec anywhere. The step stub's "sbc dxv" runs with carry set (from the adc) and loops while the result is still >= 0.
 const iscLoopR = () => {
-  const fast = k => \`isYd\${k}:  adc #$00                ; PATCHED to this column's step, n or n + 1: the CARRY is a pixel step
-        bcs issd\${k}            ; a step: out of line
-iswd\${k}:
+  const fast = k => \`isYa\${k}:  adc #$00                ; PATCHED to this column's step, n or n + 1: the CARRY is a pixel step
+        bcs issa\${k}            ; a step: out of line
+iswa\${k}:
 \${stoK(k)}\`;
-  const slow = k => \`issd\${k}:  sbc dxv                 ; (carry set) e -= dx: a pixel
+  const slow = k => \`issa\${k}:  sbc dxv                 ; (carry set) e -= dx: a pixel
         dey
-        bcs issd\${k}            ; still >= 0: another
-        bcc iswd\${k}            ; always (carry clear)\`;
-  return \`isFTd:
+        bcs issa\${k}            ; still >= 0: another
+        bcc iswa\${k}            ; always (carry clear)\`;
+  return \`isFTa:
 \${[1, 2, 3, 4].map(fast).join('\\n')}
         inx
         inx
         inx
         inx                     ; past the group's four columns (stored at colHs+1..4,x)
-isCFd:  cpx #$00                ; PATCHED to the bound: more groups? (carry clear: as the adc's need)
-        bcc isFTd
+isCFa:  cpx #$00                ; PATCHED to the bound: more groups? (carry clear: as the adc's need)
+        bcc isFTa
         \${IS_EXIT()}            ; the last group is whole: the end of the span
 \${[1, 2, 3, 4].map(slow).join('\\n')}\`;
 };
 const iscLoop = (d, step, tail) => {
 `);
-rep("${iscLoop('a', 'iny', 'isA1')}", "${HFPC ? iscLoopL() : iscLoop('a', 'iny', 'isA1')}");
-rep("${iscLoop('d', 'dey', 'isD1')}", "${HFPC ? iscLoopR() : iscLoop('d', 'dey', 'isD1')}");
+rep("${iscLoop('a', 'iny', 'isA1')}", "${HFPC ? iscLoopR() : iscLoop('a', 'iny', 'isA1')}");
+rep("${iscLoop('d', 'dey', 'isD1')}", "${HFPC ? iscLoopL() : iscLoop('d', 'dey', 'isD1')}");

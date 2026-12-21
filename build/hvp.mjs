@@ -113,17 +113,17 @@ const BR = { clamp: 0, n: 0 };
 const bres = (P0, a, dx, Nq, m, adj = 0) => {   // m columns FALLING from the start end (height P0, quarter a): returns their heights
   const n = Nq >> 2, f = Nq & 3, q = a === 0 ? 0 : a === 1 ? dx >> 2 : a === 2 ? dx >> 1 : dx - ((dx + 3) >> 2);
   let err = dx - 1 - q + Math.round(adj), y = 0, k = 3 - ((m - 1) & 3); BR.n++; if (err < 0 || err > dx - 1) { BR.clamp++; if (!process.env.NOCLAMP) err = Math.max(0, Math.min(dx - 1, err)); }
-  const imm = [n, n, n, n]; if (f === 1) imm[3]++; else if (f === 2) { imm[1]++; imm[3]++; } else if (f === 3) { imm[1]++; imm[2]++; imm[3]++; }
+  const imm = [n, n, n, n]; if (process.env.LUMP) imm[3] += f; else if (f === 1) imm[3]++; else if (f === 2) { imm[1]++; imm[3]++; } else if (f === 3) { imm[1]++; imm[2]++; imm[3]++; }
   const out = [];
   for (let i = 0; i < m; i++) { err += imm[k]; while (err >= dx) { err -= dx; y++; } out.push(P0 - y); k = (k + 1) & 3; }
   return out; };
 // eps: 0 none, else the ray's column error (effective - nominal) quantized to 1/eps column ('x' exact); plain also corrects the non-vp lines
-const fillAsmVP = (look, useVp = true, fromL = false, eps = 0, plain = false) => (f, a, b, sd, h) => {
+const fillAsmVP = (look, useVp = true, fromL = false, eps = 0, plain = false, geo = false) => (f, a, b, sd, h) => {
   const ee = c => { if (!eps) return 0; const e = EFF[c] - c; return eps === 'x' ? e : Math.round(e * eps) / eps; };
   const A = look(f.d[a], a), B = look(f.d[b], b); h[a] = A.px; h[b] = B.px; const W = b - a; if (W < 2) return;
   const VA = 4 * A.px + A.a, VB = 4 * B.px + B.a, th = thOf(f.paq, sd);
-  const vb = useVp && th >= -128 && th <= 127 ? Math.max(1, Math.min(255, Math.round(CTR + Math.tan(th / 1024 * 2 * Math.PI) / TANHALF * CTR) + 48)) : 0, vp = vb - 48;
-  const right = fromL || VA >= VB;      // L is the high end: fall to the right
+  let vb = useVp && th >= -128 && th <= 127 ? Math.max(1, Math.min(255, Math.round(CTR + Math.tan(th / 1024 * 2 * Math.PI) / TANHALF * CTR) + 48)) : 0; if (process.env.VPMIN && vb - 48 < +process.env.VPMIN) vb = 0; if (process.env.VPMAX && vb - 48 > +process.env.VPMAX) vb = 0; const vp = vb - 48;
+  const right = geo && vb && vp > b ? true : geo && vb && vp < a ? false : fromL || VA >= VB;   // geo: the vanishing point's side picks the direction      // L is the high end: fall to the right
   if (right) {
     if (vb && vp >= 0 && vp - a > W) { const o = bres(A.px, A.a, vp - a, VA - 2, W, -ee(a) * (VA - 2) / 4); for (let i = 0; i < W; i++) h[a + 1 + i] = o[i]; return; }
     const o = bres(A.px, A.a, W, Math.abs(VA - VB), W - 1, plain ? -ee(a) * Math.abs(VA - VB) / 4 : 0); for (let i = 0; i < W - 1; i++) h[a + 1 + i] = o[i];
@@ -166,6 +166,8 @@ for (const [ln, look] of [['perfect-quarter lookup', lookPerf], ['as-built looku
   globalThis.DXMAX = 255;
   run('ASM vp1 (integer, as built)', fillAsmVP(look));
   for (const [nm, e, pl] of [['exact', 'x', false], ['1/8', 8, false], ['1/4', 4, false], ['1/2', 2, false], ['exact +plain', 'x', true], ['1/8 +plain', 8, true], ['1/4 +plain', 4, true]]) { BR.clamp = BR.n = 0; run('ASM vp1 + eps ' + nm, fillAsmVP(look, true, false, e, pl)); console.log('      start error clamped: ' + BR.clamp + ' of ' + BR.n); }
+  run('ASM vp1, direction by the vp side (geo)', fillAsmVP(look, true, false, 0, false, true));
+  run('ASM vp1 + eps 1/8, geo', fillAsmVP(look, true, false, 8, false, true));
   run('ASM plain only, from the high end', fillAsmVP(look, false));
   run('ASM pc4 (from L, rising or falling)', fillPC4(look));
   if (process.env.PP) for (const [nm, fl] of [['pc4', fillPC4(look)], ['asm vp1', fillAsmVP(look)], ['ideal vp', fillVP(look, -1e9, 1e9, 1, false, true, false)]]) { const per = cache.map(fr => evalPath(fr, fl)); console.log('  per path', nm.padEnd(8), process.env.PP.split(',').map(i => '#' + i + ' ' + PATHS[+i].id + PATHS[+i].move[0] + ' ' + per[+i]).join('  ')); }
