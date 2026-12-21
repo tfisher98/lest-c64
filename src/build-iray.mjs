@@ -1240,32 +1240,33 @@ const hfLinSigned = L => { let s = 0, n = 0;
 // HFRAC=2's row y and the three bits m below it: K = LF[y] + m + cof8[c], m weighing one eighth where the log's own slope across a row is
 // 0.9..1.8 of them -- that, not the exp table, is most of the error (build/hlooks.mjs: exact fold 7766 returns, as built 9412, perfect 7386).
 // Here the distance's position in its octave is a byte, ix = the zone's bits | remL >> (s - 3) (the same shifts), and the log comes from a table:
-//   K8 = 256 e + T8[ix] + cosC[c] + Cst     eighths of a step, 32 steps an octave: an octave is exactly a byte (T8 = 256 log2(1 + u), u = (ix + .5) / 256)
+//   K8 = 256 e + T8[ix] + cosC[c] + Cst     eighths of a step, 32 steps an octave: an octave is exactly a byte (T8 = 256 log2(1 + u), u = (ix + .3) / 256)
 //   cosC = cosMax - 256 log2(1 / cos c): the column's cos, offset to be >= 0 (the 9th bit of T8 + cosC is the carry: ror brings it in)
-//   k = KB[y] + (G >> 3), q = G & 7, G = T8 + cosC; KB[y] = (256 e(y) + Cst) / 8 -- the row only says which octave
-// (T8 takes the position at .3 of its bin and the exp's origin is half an eighth over: the pair that minimises the mean |error| at zero bias, build/_scan.mjs)
+//   k = base + (G >> 3), q = G & 7, G = T8 + cosC; base = (256 e + Cst) / 8 = 32 e - 192, by zone (hxOctT) -- there is no row any more
 // then HFRAC=2's back end (E4[k], DI[k] and the dq table). The first cell (remH 0, d < 256) is two octaves: remL >= 128 is octave 7 (ix = 2 (remL - 128)),
-// 64..127 octave 6 (ix = 4 (remL - 64)), below that saturated (ix = 0). Rows are HFRAC=2's, so hLogT and the pivot are unchanged.
+// 64..127 octave 6 (ix = 4 (remL - 64)), below that saturated (ix = 0, base 0). (T8 takes the position at .3 of its bin and the exp's origin is half an
+// eighth over: the pair that minimises the mean |error| at zero bias, build/_scan.mjs.)
+// castRay parks k (cos in it) for the pivot, which takes the cos out again where it picks a boundary's nearer side (hCos8S = cos8 / 8).
 const hfxBuild = () => {
   const S = 32, cosMax = Math.max(...hCos.map(v => Math.round(256 * Math.log2(1 / v))));
-  const cosC = hCos.map(v => cosMax - Math.round(256 * Math.log2(1 / v)));
+  const cos8 = hCos.map(v => Math.round(256 * Math.log2(1 / v)));
+  const cosC = cos8.map(v => cosMax - v);
   const T8 = [...Array(256)].map((_, i) => Math.min(255, Math.round(256 * Math.log2(1 + (i + .3) / 256))));
   const Cst = -1536;                                   // K8 >= 0 down to d = 64 (octave 6) at the smallest cos
-  const eOf = y => y < 16 ? 6 : y < 32 ? 7 : 8 + ((y - 32) >> 5);
-  const KB = [...Array(HROWS)].map((_, y) => (256 * eOf(y) + Cst) / 8);
+  const oct = [...Array(24)].map((_, H) => H < 1 ? 0 : 32 * (H < 2 ? 8 : H < 4 ? 9 : H < 8 ? 10 : H < 16 ? 11 : 12) - 192);
   const ixb = [...Array(24)].map((_, H) => H < 2 ? 0 : H < 4 ? (H & 1) << 7 : H < 8 ? (H & 3) << 6 : H < 16 ? (H & 7) << 5 : (H & 15) << 4);
   const E4 = [...Array(260)].map((_, k) => Math.round(4 * Math.max(1, Math.min(254, 22528 * 2 ** (-(8 * k - cosMax - Cst - 0.5) / 256)))));
   const dI = [...Array(256)].map((_, k) => E4[k] - E4[k + 1]);
   const NDI = Math.max(...dI) + 1;
   const dq = [...Array(NDI * 8)].map((_, i) => Math.max(0, 18 - Math.round((i >> 3) * (i & 7) / 8)));
-  return { S, kI: KB, fy: T8, cof8: cosC, ixb, eHi: E4.slice(0, 256).map(v => Math.max(0, (v >> 2) - 4)), eLo: E4.slice(0, 256).map(v => v & 3), dI8: dI.map(d => d * 8), dq };
+  return { S, kI: [], fy: T8, cof8: cosC, cos8S: cos8.map(v => Math.round(v / 8)), oct, ixb, cosMax, Cst, eHi: E4.slice(0, 256).map(v => Math.max(0, (v >> 2) - 4)), eLo: E4.slice(0, 256).map(v => v & 3), dI8: dI.map(d => d * 8), dq };
 };
-// what castRay does, for a distance and a column: { px, a, k } = colH, colHF
+// what castRay does, for a distance and a column: { px, a, k } = colH, colHF, and the k it parks
 const hfxLook = (X, d, c) => {
-  const H = d >> 8, Lo = d & 255; let y, ix;
-  if (H === 0) { y = Lo >> 3; ix = Lo >= 128 ? (Lo << 1) & 255 : Lo >= 64 ? (Lo << 2) & 255 : 0; }
-  else { const a = Lo >> (HZSHIFT(H) - 3); ix = a | X.ixb[H]; y = HZBASE[H] | (a >> 3); }
-  const G = X.fy[ix] + X.cof8[c], k = X.kI[y] + (G >> 3), q = G & 7;
+  const H = d >> 8, Lo = d & 255; let base, ix;
+  if (H === 0) { if (Lo >= 128) { base = 32; ix = (Lo << 1) & 255; } else { base = 0; ix = Lo >= 64 ? (Lo << 2) & 255 : 0; } }
+  else { ix = (Lo >> (HZSHIFT(H) - 3)) | X.ixb[H]; base = X.oct[H]; }
+  const G = X.fy[ix] + X.cof8[c], k = base + (G >> 3), q = G & 7;
   const A = X.eLo[k] + X.dq[X.dI8[k] + q]; return { k, px: X.eHi[k] + (A >> 2), a: A & 3 };
 };
 let HL, HF = null, HFL = null;
@@ -1326,10 +1327,31 @@ for (let d = 1; d < 24 * 256; d++) {
 
 // ---- RCPY's log-domain translation term (see above) ----
 const PVN_LEN = 180;   // |sin| <= 128 and 2R <= 178
-const pvN = [...Array(PVN_LEN)].map((_, x) => x === 0 ? 255 : Math.max(0, Math.min(255, Math.round(HL.S * (8 - Math.log2(x))))));
-const PV1LO = Math.round(HL.S * Math.log2(HL.exp[255] / 2));   // k past the page where 4u is still a half (u rounds to 1)
+let pvN = [...Array(PVN_LEN)].map((_, x) => x === 0 ? 255 : Math.max(0, Math.min(255, Math.round(HL.S * (8 - Math.log2(x))))));
+let PV1LO = Math.round(HL.S * Math.log2(HL.exp[255] / 2));   // k past the page where 4u is still a half (u rounds to 1)
 const PVOFF = HALFC === '1' ? 0.5 : HALFC === '2' ? 0.25 : 0;   // what hLogT took off
-const PVK = Math.round(PVOFF + HL.S * (Math.log2(2816) - H_LC - Math.log2(4 * RCPK * 32 / 65536) - 16));
+let PVK = Math.round(PVOFF + HL.S * (Math.log2(2816) - H_LC - Math.log2(4 * RCPK * 32 / 65536) - 16));
+let PVEXP = HL.exp;
+if (HFX) {
+  // HFRAC=4: pivOne's k = L + N[|sin|] + N[2R] + PVK, 4u = exp[k], with L the lookup's own k with the column's cos taken out again (castRay parks k).
+  // The units are the lookup's (S = 32 an octave), so N, exp and PVK are regenerated here; the measure is the build's own RCPY guard, on the same
+  // (distance, column, sin, 2R) points as the row-log form it replaces (HL.log[y]), which is printed beside it.
+  const PS = 32, pts = [];
+  for (let d = 400; d < 24 * 256; d += 31) for (let c = 0; c < NLOG; c += 9) for (const s of [12, 30, 60, 100, 128]) for (const r2 of [8, 30, 70, 120, 178]) {
+    const ex = RCPK * 256 / d * s * r2 / 65536; if (ex >= 1.5 && ex <= 60) pts.push([d, c, s, r2, ex]);
+  }
+  const stat = (kOf, N, K, EXP) => { let bad = 0, rel = 0; for (const [d, c, s, r2, ex] of pts) { const k = kOf(d, c) + N[s] + N[r2] + K, u = k < 0 ? 64 : k > 255 ? 0 : (EXP[k] + 2) >> 2, e = Math.abs(u - ex); rel += e / ex; if (e > 0.06 * ex + 1) bad++; } return { bad, rel: rel / pts.length }; };
+  const old = stat((d, c) => { const H = d >> 8, Lo = d & 255; return HL.log[HZBASE[H] | (Lo >> HZSHIFT(H))]; }, pvN, PVK, HL.exp);
+  const N2 = [...Array(PVN_LEN)].map((_, x) => x === 0 ? 255 : Math.max(0, Math.min(255, Math.round(PS * (8 - Math.log2(x))))));
+  const pe = k => Math.max(1, Math.min(254, Math.round(4 * 2 ** ((255 - k) / PS))));   // 4u: 4 at k = 255, as hExpT always had it (PV1LO and the pivot's k >= 256 cases read that)
+  const EXP2 = [...Array(256)].map((_, k) => pe(k));
+  const C1 = Math.log2(RCPK / 64) + 16 + (HF.cosMax + HF.Cst) / 256, K0 = Math.round(2 * PS + 255 - PS * C1);
+  let best = null;
+  for (let K = K0 - 6; K <= K0 + 6; K++) { const r = stat((d, c) => hfxLook(HF, d, c).k + HF.cos8S[c], N2, K, EXP2); if (!best || r.rel < best.r.rel) best = { K, r }; }
+  pvN = N2; PVEXP = EXP2; PVK = best.K; PV1LO = Math.round(PS * Math.log2(PVEXP[255] / 2));
+  console.log('HFRAC=4 pivot: u from the parked k: ' + best.r.bad + ' of ' + pts.length + ' off by more than 6% + 1, mean |error| ' + (100 * best.r.rel).toFixed(2) + '% of u (PVK ' + PVK + ');  the row log it replaces: ' + old.bad + ', ' + (100 * old.rel).toFixed(2) + '%');
+  if (best.r.bad > pts.length * 0.02) throw new Error('HFRAC=4: the pivot log is off (constants?)');
+}
 
 // ===== connected-wall-run ids =====
 // "Same wall" = same CONTIGUOUS run of wall faces, not merely the same plane. Two wall
@@ -4254,7 +4276,8 @@ const SEAMS = process.env.SEAMS !== '0';
 // SEAMLOG=0 builds seamOne's interpolation; SEAMLOGS=48 the S=48 tables, SEAMLOGM=8 an 8-bit mantissa.
 const SEAMLOG = SEAMS && process.env.SEAMLOG !== '0';
 const RCPY = PIVOT && SEAMLOG && process.env.RCPY !== '0';   // see the log-domain hint term near hBuild
-if (RCPY) {
+if (HFX && !RCPY) throw new Error('HFRAC=4 needs RCPY (the pivot reads what castRay parks)');
+if (RCPY && !HFX) {
   let worst = 0, bad = 0, n = 0;
   for (let y = 0; y < HROWS; y++) for (let s = 1; s <= 128; s += 3) for (let r2 = 4; r2 <= 178; r2 += 3) {
     const j = hJofY(y) + hBinW(y) / 2, ex = RCPK * 32 / j * s * r2 / 65536;
@@ -12727,8 +12750,10 @@ ${RCPY ? `        ; (RCPY: castRay parked each column's log distance, so the nea
         cmp rcpT+1,y            ; the far end of the pinned pair
         bcc pvRcS               ; right is no nearer (a smaller log is nearer) -> keep spanL
         beq pvRcS
-        lda rcpT+1,y            ; right is nearer -> spanR
-` : `        ldy tmp2
+${HFX ? `        iny                     ; right is nearer -> spanR (Y = its column)
+        lda rcpT,y
+` : `        lda rcpT+1,y            ; right is nearer -> spanR
+`}` : `        ldy tmp2
         lda remHiT+1,y          ; the far end of the pinned pair
         cmp remHiT,y
         bcs pvNL                ; right is no nearer -> keep spanL
@@ -12751,7 +12776,10 @@ pvNL:        lda remHiT,y
         lda rcpDT,y
         jmp pvRcS
 pvRcFar:lda #10
-`}pvRcS:  sta pvRcp,x
+`}pvRcS:${HFX ? `
+        clc
+        adc hCos8S,y            ; HFRAC=4: + cos8 / 8: the column's cos taken out of the parked k, the distance's own log
+` : ''}        sta pvRcp,x
         inc pvN
 ${SEAMS ? `        jmp pvRcD
 pvFul:  jsr subCvM              ; not in the hint list, so swDn will not see it: its seam now
@@ -16981,26 +17009,22 @@ hf2:    lsr
 hf1:    lsr
 hf0:    ora hxIxBT,x            ; + the zone's bits above the kept ones: ix
         sta hfF
-        lsr
-        lsr
-        lsr
-        ora hzBaseT,x
-        tax                     ; X = the row (HFRAC=2's, so hLogT and the pivot are as they were)
-hzLg:   lda hLogT,x             ; the row's log distance, parked for pivOne
-        sta rcpT,y
-        ldy hfF                 ; ix
+        lda hxOctT,x            ; the zone's octave: its base k, in steps
+        sta hfB
+hzLg:   ldy hfF                 ; ix
         lda hLfyT,y             ; T8: 256 log2(1 + u), the log of the position in the octave, in eighths of a step
         ldy col
         clc
         adc hCofT8,y            ; + the column's cos, offset to >= 0: G, its 9th bit in the carry
-        tay                     ; Y = G (low byte)
+        sta hfF
         ror
         lsr
         lsr                     ; G >> 3: the whole steps
         clc
-        adc hLogKT,x            ; + the row's octave base: k
+        adc hfB                 ; k
+        sta rcpT,y              ; parked for pivOne (cos in it: the pivot takes it out, once a boundary)
         tax
-        tya
+        lda hfF
         and #$07                ; q
         ora hDI8T,x             ; + 8 * (E4[k] - E4[k+1]): the table row
         tay
@@ -17018,20 +17042,22 @@ hzLg:   lda hLogT,x             ; the row's log distance, parked for pivOne
         adc hHiT,x
         sta colH,y
         rts
-hfFc:   sta mT3                 ; the first cell: remL; the row is remL >> 3 as ever
-        lsr
-        lsr
-        lsr
-        tax
-        lda mT3
-        asl                     ; remL >= 128: octave 7, ix = 2 (remL - 128) (C set)
-        bcs hfFc2
-        asl                     ; remL 64-127: octave 6, ix = 4 (remL - 64)
-        cpx #8
-        bcs hfFc2               ; row 8 up
-        lda #$00                ; remL < 64 (rows 0-7): saturated
-hfFc2:  sta hfF
+hfFc:   cmp #$80                ; the first cell: remL
+        bcc hfFd
+        asl                     ; remL >= 128: octave 7, ix = 2 (remL - 128)
+        ldx #$20                ; its base, 32 steps
+hfFe:   sta hfF
+        stx hfB
         jmp hzLg
+hfFd:   cmp #$40
+        bcc hfFs
+        asl
+        asl                     ; remL 64-127: octave 6, ix = 4 (remL - 64), base 0
+        ldx #$00
+        beq hfFe                ; always
+hfFs:   lda #$00                ; remL < 64: saturated
+        tax
+        beq hfFe                ; always
 ;@@HFXHZ-END
 ;@@OLDHZ-BEGIN
 ${HZ5 ? `        ; FIVE zones (HZ5), tested nearest first -- 70% of rays end within 2 cells, 89% within 4 -- and
@@ -25313,17 +25339,18 @@ bfsSdN: inx
 
 
         * = ${hx16(HTABLE)}
-hExpT:  ${chunk(HL.exp, 32).trim()}
-hLogT:  ${chunk(HL.log, 32).trim()}
-${HFX ? `hxIxBT: ${chunk(HF.ixb, 32).trim()}
+hExpT:  ${chunk(PVEXP, 32).trim()}
+${HFX ? '' : `hLogT:  ${chunk(HL.log, 32).trim()}
+`}${HFX ? `hxIxBT: ${chunk(HF.ixb, 32).trim()}
+hxOctT: ${chunk(HF.oct, 32).trim()}
 ` : ''}${HFLIN ? `hlIxBT: ${chunk(HFL.ixb, 32).trim()}
 hlKBT:  ${chunk(HFL.KB, 32).trim()}
 hlT:    ${chunk(HFL.T, 32).trim()}
 hHiT:   ${chunk(HFL.eHi, 32).trim()}
 hlPT:   ${chunk(HFL.pt, 32).trim()}
 hlAT:   ${chunk(HFL.at, 32).trim()}
-` : ''}${HFRAC && !HFLIN ? `hLogKT: ${chunk(HF.kI, 32).trim()}
-hLfyT:  ${chunk(HF.fy, 32).trim()}
+` : ''}${HFRAC && !HFLIN ? `${HFX ? '' : `hLogKT: ${chunk(HF.kI, 32).trim()}
+`}hLfyT:  ${chunk(HF.fy, 32).trim()}
 hHiT:   ${chunk(HF.eHi, 32).trim()}
 hLoT:   ${chunk(HF.eLo, 32).trim()}
 hDI8T:  ${chunk(HF.dI8, 32).trim()}
@@ -28551,6 +28578,7 @@ pgNo:   rts
 ${HFRAC ? '' : `hCofT:  !byte ${HL.cof.join(',')}
 `}${HFLIN ? `hlCofNT: !byte ${HFL.cofN.join(',')}
 ` : ''}${HFRAC && !HFLIN ? `hCofT8: !byte ${HF.cof8.join(',')}
+` : ''}${HFX ? `hCos8S: !byte ${HF.cos8S.join(',')}
 ` : ''}        * = $98a0
 
 ${(() => { const P = fRowPack(); return `fNT:    !byte ${P.N.join(',')}
@@ -31117,10 +31145,10 @@ const ALIGNED_T = {
     // (The 10 group tables this replaced HAD to start on a page: their lookup built the pointer from
     // the high byte alone, and a relayout once put them at $975e -- every wall the height of one $5e
     // rows further down, "everything looked stretched vertically" -- the user.)
-    hExpT: 256, hLogT: 256, hCofT: { within: NLOG },
+    hExpT: 256, ...(HFX ? {} : { hLogT: 256 }), hCofT: { within: NLOG },
     ...(HFLIN ? { hlIxBT: { within: 24 }, hlKBT: { within: HROWS }, hlT: 256, hHiT: 256, hlPT: 256, hlAT: { within: HFL.at.length }, hlCofNT: { within: NLOG } } : {}),
-    ...(HFX ? { hxIxBT: { within: 24 } } : {}),
-    ...(HFRAC && !HFLIN ? { hLogKT: 256, hLfyT: 256, hHiT: 256, hLoT: 256, hDI8T: 256, hDqT: { within: HF.dq.length }, hCofT8: { within: NLOG } } : {}),
+    ...(HFX ? { hxIxBT: { within: 24 }, hxOctT: { within: 24 }, hCos8S: { within: NLOG } } : {}),
+    ...(HFRAC && !HFLIN ? { ...(HFX ? {} : { hLogKT: 256 }), hLfyT: 256, hHiT: 256, hLoT: 256, hDI8T: 256, hDqT: { within: HF.dq.length }, hCofT8: { within: NLOG } } : {}),
     // (SEAMLOG's tables are not listed: everything here starts a page, and a crossing costs a lookup one
     // cycle -- the page starts cost the arena a kilobyte, measured.)
     // ---- THE ANGEL'S TWO DISTANCE MAPS MUST SHARE A LOW BYTE ----

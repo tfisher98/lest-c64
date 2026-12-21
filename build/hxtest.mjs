@@ -9,23 +9,22 @@ const nSHIFT = i => i < 2 ? 3 : i < 4 ? 4 : i < 8 ? 5 : i < 16 ? 6 : 7;
 const HROWS = 176;
 export const hfxBuild = (delta = -0.5, tc = .3) => {
   const cosMax = Math.max(...hCos.map(v => Math.round(256 * Math.log2(1 / v))));
-  const cosC = hCos.map(v => cosMax - Math.round(256 * Math.log2(1 / v)));
+  const cos8 = hCos.map(v => Math.round(256 * Math.log2(1 / v))), cosC = cos8.map(v => cosMax - v);
   const T8 = [...Array(256)].map((_, i) => Math.min(255, Math.round(256 * Math.log2(1 + (i + tc) / 256))));
   const Cst = -1536;
-  const eOf = y => y < 16 ? 6 : y < 32 ? 7 : 8 + ((y - 32) >> 5);
-  const KB = [...Array(HROWS)].map((_, y) => (256 * eOf(y) + Cst) / 8);
+  const oct = [...Array(24)].map((_, H) => H < 1 ? 0 : 32 * (H < 2 ? 8 : H < 4 ? 9 : H < 8 ? 10 : H < 16 ? 11 : 12) - 192);
   const ixb = [...Array(24)].map((_, H) => H < 2 ? 0 : H < 4 ? (H & 1) << 7 : H < 8 ? (H & 3) << 6 : H < 16 ? (H & 7) << 5 : (H & 15) << 4);
   const E4 = [...Array(260)].map((_, k) => Math.round(4 * Math.max(1, Math.min(254, 22528 * 2 ** (-(8 * k - cosMax - Cst + delta) / 256)))));
   const dI = [...Array(256)].map((_, k) => E4[k] - E4[k + 1]);
   const NDI = Math.max(...dI) + 1;
   const dq = [...Array(NDI * 8)].map((_, i) => Math.max(0, 18 - Math.round((i >> 3) * (i & 7) / 8)));
-  return { kI: KB, fy: T8, cof8: cosC, ixb, eHi: E4.slice(0, 256).map(v => Math.max(0, (v >> 2) - 4)), eLo: E4.slice(0, 256).map(v => v & 3), dI8: dI.map(d => d * 8), dq };
+  return { fy: T8, cof8: cosC, cos8S: cos8.map(v => Math.round(v / 8)), oct, ixb, eHi: E4.slice(0, 256).map(v => Math.max(0, (v >> 2) - 4)), eLo: E4.slice(0, 256).map(v => v & 3), dI8: dI.map(d => d * 8), dq };
 };
 export const hfxLook = (X, d, c) => {
-  const H = d >> 8, Lo = d & 255; let y, ix;
-  if (H === 0) { y = Lo >> 3; ix = Lo >= 128 ? (Lo << 1) & 255 : Lo >= 64 ? (Lo << 2) & 255 : 0; }
-  else { const a = Lo >> (nSHIFT(H) - 3); ix = a | X.ixb[H]; y = nBASE(H) | (a >> 3); }
-  const G = X.fy[ix] + X.cof8[c], k = X.kI[y] + (G >> 3), q = G & 7;
+  const H = d >> 8, Lo = d & 255; let base, ix;
+  if (H === 0) { if (Lo >= 128) { base = 32; ix = (Lo << 1) & 255; } else { base = 0; ix = Lo >= 64 ? (Lo << 2) & 255 : 0; } }
+  else { ix = (Lo >> (nSHIFT(H) - 3)) | X.ixb[H]; base = X.oct[H]; }
+  const G = X.fy[ix] + X.cof8[c], k = base + (G >> 3), q = G & 7;
   const A = X.eLo[k] + X.dq[X.dI8[k] + q]; return { k, px: X.eHi[k] + (A >> 2), a: A & 3 };
 };
 if (process.argv[1].endsWith('hxtest.mjs')) {
@@ -38,8 +37,8 @@ if (process.argv[1].endsWith('hxtest.mjs')) {
     m[S.remH] = d >> 8; m[S.remL] = d & 255; m[S.col] = c;
     const cpu = new CPU(m); cpu.pc = S.cidx; cpu.y = c; cpu.x = 0; cpu.sp = 0xf0; cpu.push((STOP - 1) >> 8); cpu.push((STOP - 1) & 255);
     cpu.run([STOP], 5000);
-    const got = { px: m[S.colH + c], a: m[S.colHF + c] }, want = hfxLook(X, d, c);
-    if (got.px !== want.px || got.a !== want.a) { bad++; if (bad <= 8) console.log('MISMATCH d', d, 'c', c, 'asm', got.px, got.a, 'model', want.px, want.a); }
+    const got = { px: m[S.colH + c], a: m[S.colHF + c], k: m[S.rcpT + c] }, want = hfxLook(X, d, c);
+    if (got.px !== want.px || got.a !== want.a || got.k !== want.k) { bad++; if (bad <= 8) console.log('MISMATCH d', d, 'c', c, 'asm', got.px, got.a, got.k, 'model', want.px, want.a, want.k); }
   }
   console.log('lookups', N, 'differing from the model', bad);
 }
