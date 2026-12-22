@@ -59,7 +59,7 @@ const cache = PATHS.map(p => castFrames(p, synth(p)));
 const vpCol = (paq, side) => { let th = ((side < 2 ? 256 : 0) - paq) % 512; if (th >= 256) th -= 512; if (th < -256) th += 512;
   const camX = Math.tan(th / 1024 * 2 * Math.PI); return CTR + camX / TANHALF * CTR; };
 
-const ST = { cols: 0, bad: 0, abs: 0, sq: 0, vpRuns: 0, runs: 0, incon: 0, inconSum: 0 };
+const ST = { gl: 0, cols: 0, bad: 0, abs: 0, sq: 0, vpRuns: 0, runs: 0, incon: 0, inconSum: 0 };
 const resetST = () => { for (const k in ST) ST[k] = 0; };
 // score a run's interior columns against the exact height
 const score = (f, a, b, h) => { for (let i = a + 1; i < b; i++) { const e = f.ex[i]; if (e > 100.4) continue; ST.cols++; const err = h[i] - e; ST.abs += Math.abs(err); ST.sq += err * err; if (h[i] !== Math.round(e)) ST.bad++; } };
@@ -67,7 +67,7 @@ const evalPath = (frames, fill) => {
   const prev = new Int32Array(520).fill(-1), cur = new Int32Array(520), len = new Int32Array(520), h = new Array(160), top = new Array(160);
   let n = 0, first = true;
   for (const f of frames) {
-    for (const [a, b, sd] of f.runs) { fill(f, a, b, sd, h); if (b - a >= 2) score(f, a, b, h); }
+    for (const [a, b, sd] of f.runs) { fill(f, a, b, sd, h); if (b - a >= 2) score(f, a, b, h); for (let i = a; i <= b; i++) if (Math.abs(Math.min(96, h[i]) - Math.min(96, Math.round(f.ex[i]))) >= 6) ST.gl++; }
     for (let c = 0; c < 160; c++) top[c] = 100 - Math.min(h[c], 100);
     for (let tc = 0; tc < 40; tc++) for (let r = 0; r < 13; r++) { let sig = 0;
       for (let j = 0; j < 4; j++) { let v = 8 * r + 8 - top[tc * 4 + j]; v = v < 0 ? 0 : v > 8 ? 8 : v; sig = sig * 9 + v; }
@@ -148,7 +148,7 @@ const fillPC4 = look => (f, a, b, sd, h) => {
 const half = PATHS.map(p => p.half);
 const run = (name, fill) => { if (process.env.TOP && name.startsWith(process.env.TOP)) { resetST(); const pp = cache.map((fr, i) => [evalPath(fr, fill), i]).sort((a, b) => b[0] - a[0]); console.log("  top paths for " + name + ":", pp.slice(0, 8).map(([v, i]) => v + " (" + PATHS[i].move + " L" + PATHS[i].id + " #" + i + " pair " + (i ^ 1) + ")").join(", "), "; paths:", pp.length, " sum of the rest", pp.slice(8).reduce((s, x) => s + x[0], 0)); } resetST(); const per = cache.map(fr => evalPath(fr, fill)), tot = per.reduce((s, v) => s + v, 0);
   const half = PATHS.map(p => p.half), A = per.reduce((s, v, i) => s + (half[i] === 'A' ? v : 0), 0), mm = (m, mi) => per.reduce((s, v, i) => s + (PATHS[i].move === m && !!PATHS[i].mirror === mi ? v : 0), 0), mv = m => per.reduce((s, v, i) => s + (PATHS[i].move === m ? v : 0), 0);
-  console.log(`${name.padEnd(46)} walk ${String(mv('fwd')).padStart(5)} left ${String(mv('left')).padStart(5)} right ${String(mv('right')).padStart(5)}  returns ${String(tot).padStart(6)} (A ${String(A).padStart(5)} B ${String(tot - A).padStart(5)})  cols ${ST.cols} px!=round(exact) ${(100 * ST.bad / ST.cols).toFixed(2)}%  mean|err| ${(ST.abs / ST.cols).toFixed(3)} rms ${Math.sqrt(ST.sq / ST.cols).toFixed(3)}  vp runs ${ST.vpRuns}/${ST.runs}${ST.vpRuns ? `  incon>.5px ${ST.incon} (mean ${(ST.inconSum / ST.vpRuns).toFixed(2)})` : ''}`);
+  console.log(`${name.padEnd(46)} walk ${String(mv('fwd')).padStart(5)} left ${String(mv('left')).padStart(5)} right ${String(mv('right')).padStart(5)}  returns ${String(tot).padStart(6)} (A ${String(A).padStart(5)} B ${String(tot - A).padStart(5)})  cols ${ST.cols} px!=round(exact) ${(100 * ST.bad / ST.cols).toFixed(2)}%  mean|err| ${(ST.abs / ST.cols).toFixed(3)} rms ${Math.sqrt(ST.sq / ST.cols).toFixed(3)}  glitch cols ${ST.gl}  vp runs ${ST.vpRuns}/${ST.runs}${ST.vpRuns ? `  incon>.5px ${ST.incon} (mean ${(ST.inconSum / ST.vpRuns).toFixed(2)})` : ''}`);
   if (process.env.MIR) console.log(`      original  walk ${mm("fwd", false)} left ${mm("left", false)} right ${mm("right", false)}   | mirrored  walk ${mm("fwd", true)} left ${mm("left", true)} right ${mm("right", true)}`);
   return tot; };
 if (process.env.SEQ) { const [pi,c,k0,k1]=process.env.SEQ.split(",").map(Number); const fr=cache[pi]; for (let k=k0;k<k1;k++){ const f=fr[k], L=lookAsb(f.d[c],c), P=lookPerf(f.d[c],c), run=f.runs.find(r=>r[0]<=c&&c<=r[1]); console.log("f",k,"d",f.d[c],"asb px",L.px,"a",L.a,"perf",P.px,P.a,"exact",f.ex[c].toFixed(2),"run",run.join("-"),"main",M.heightNew(f.d[c],c)); } process.exit(0); }

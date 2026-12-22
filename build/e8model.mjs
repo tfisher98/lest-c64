@@ -18,10 +18,10 @@ const hfxBuild = (off = HFOFF) => {
   const ixb = [...Array(25)].map((_, H) => H < 2 || H === 24 ? 0 : H < 4 ? (H & 1) << 7 : H < 8 ? (H & 3) << 6 : H < 16 ? (H & 7) << 5 : (H & 15) << 4);
   const E8 = [...Array(260)].map((_, k) => Math.round(8 * Math.max(1, Math.min(254, 22528 * 2 ** (-(8 * k - cosMax - Cst) / 256)))));
   const dI = [...Array(256)].map((_, k) => Math.min(31, E8[k] - E8[k + 1]));
-  const K16 = dI.map(d => d > 15).lastIndexOf(true) + 1;   // k below this has dI >= 16: the dq table's second page (k saturated at the top, dI 0, is far past 100 px)
+  // the dq table's second page is per k (hLoT bit 7 = dI > 15); the saturated k at the top have dI 0 and read exactly 254, the sentinel swCmp splits on
   const BIAS = 36;                                     // 32 + 4: the rounding, and the 4 pixels eHi gives back
   const dq = [...Array(512)].map((_, i) => { const d = (i >> 8) * 16 + ((i >> 4) & 15), q = i & 15; return Math.max(0, BIAS - Math.round(d * q / 16)); });
-  return { S, kI: [], fy: fT, fy2: fT.map((f, i) => f + 2 * (i & 7) - ((i >> 2) & 1)), s3: [...Array(48)].map((_, i) => i >> 3), eLoF: E8.slice(0, 256).map((v, k) => (v & 7) | (k < K16 ? 0x80 : 0)), cof8: cosC, cos8S: cos8.map(v => Math.round(v / 8)), oct, ixb, cosMax, Cst, K16,
+  return { S, kI: [], fy: fT, fy2: fT.map((f, i) => f + 2 * (i & 7) - ((i >> 2) & 1)), s3: [...Array(48)].map((_, i) => i >> 3), eLoF: E8.slice(0, 256).map((v, k) => (v & 7) | (dI[k] > 15 ? 0x80 : 0)), cof8: cosC, cos8S: cos8.map(v => Math.round(v / 8)), oct, ixb, cosMax, Cst,
     eHi: E8.slice(0, 256).map(v => Math.max(0, (v >> 3) - 4)), eLo: E8.slice(0, 256).map(v => v & 7), dI16: dI.map(d => (d & 15) << 4), dq };
 };
 // what castRay does, for a distance and a column: { px, a, k } = colH, colHF, and the k it parks
@@ -32,7 +32,7 @@ const hfxLook = (X, d, c) => {
   else { const sh = HZSHIFT(H) - 3; ix = (Lo >> sh) | X.ixb[H]; if (H < 8) b = (Lo >> (sh - 1)) & 1; }
   const base = H === 0 ? (Lo >= 128 ? 32 : 0) : X.oct[H];
   const S = ((ix & 7) << 1) + b + X.fy[ix] + X.cof8[c], k = base + (ix >> 3) + (S >> 4), q = S & 15;
-  const A = X.eLo[k] + X.dq[(k < X.K16 ? 256 : 0) + X.dI16[k] + q]; return { k, px: X.eHi[k] + (A >> 3), a: A & 7 };
+  const A = X.eLo[k] + X.dq[(X.eLoF[k] & 0x80 ? 256 : 0) + X.dI16[k] + q]; return { k, px: X.eHi[k] + (A >> 3), a: A & 7 };
 };
 //@@E8MODEL-END
 export { hfxBuild, hfxLook };

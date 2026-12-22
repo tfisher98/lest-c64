@@ -1251,10 +1251,10 @@ const hfxBuild = (off = HFOFF) => {
   const ixb = [...Array(25)].map((_, H) => H < 2 || H === 24 ? 0 : H < 4 ? (H & 1) << 7 : H < 8 ? (H & 3) << 6 : H < 16 ? (H & 7) << 5 : (H & 15) << 4);
   const E8 = [...Array(260)].map((_, k) => Math.round(8 * Math.max(1, Math.min(254, 22528 * 2 ** (-(8 * k - cosMax - Cst) / 256)))));
   const dI = [...Array(256)].map((_, k) => Math.min(31, E8[k] - E8[k + 1]));
-  const K16 = dI.map(d => d > 15).lastIndexOf(true) + 1;   // k below this has dI >= 16: the dq table's second page (k saturated at the top, dI 0, is far past 100 px)
+  // the dq table's second page is per k (hLoT bit 7 = dI > 15); the saturated k at the top have dI 0 and read exactly 254, the sentinel swCmp splits on
   const BIAS = 36;                                     // 32 + 4: the rounding, and the 4 pixels eHi gives back
   const dq = [...Array(512)].map((_, i) => { const d = (i >> 8) * 16 + ((i >> 4) & 15), q = i & 15; return Math.max(0, BIAS - Math.round(d * q / 16)); });
-  return { S, kI: [], fy: fT, fy2: fT.map((f, i) => f + 2 * (i & 7) - ((i >> 2) & 1)), s3: [...Array(48)].map((_, i) => i >> 3), eLoF: E8.slice(0, 256).map((v, k) => (v & 7) | (k < K16 ? 0x80 : 0)), cof8: cosC, cos8S: cos8.map(v => Math.round(v / 8)), oct, ixb, cosMax, Cst, K16,
+  return { S, kI: [], fy: fT, fy2: fT.map((f, i) => f + 2 * (i & 7) - ((i >> 2) & 1)), s3: [...Array(48)].map((_, i) => i >> 3), eLoF: E8.slice(0, 256).map((v, k) => (v & 7) | (dI[k] > 15 ? 0x80 : 0)), cof8: cosC, cos8S: cos8.map(v => Math.round(v / 8)), oct, ixb, cosMax, Cst,
     eHi: E8.slice(0, 256).map(v => Math.max(0, (v >> 3) - 4)), eLo: E8.slice(0, 256).map(v => v & 7), dI16: dI.map(d => (d & 15) << 4), dq };
 };
 // what castRay does, for a distance and a column: { px, a, k } = colH, colHF, and the k it parks
@@ -1265,7 +1265,7 @@ const hfxLook = (X, d, c) => {
   else { const sh = HZSHIFT(H) - 3; ix = (Lo >> sh) | X.ixb[H]; if (H < 8) b = (Lo >> (sh - 1)) & 1; }
   const base = H === 0 ? (Lo >= 128 ? 32 : 0) : X.oct[H];
   const S = ((ix & 7) << 1) + b + X.fy[ix] + X.cof8[c], k = base + (ix >> 3) + (S >> 4), q = S & 15;
-  const A = X.eLo[k] + X.dq[(k < X.K16 ? 256 : 0) + X.dI16[k] + q]; return { k, px: X.eHi[k] + (A >> 3), a: A & 7 };
+  const A = X.eLo[k] + X.dq[(X.eLoF[k] & 0x80 ? 256 : 0) + X.dI16[k] + q]; return { k, px: X.eHi[k] + (A >> 3), a: A & 7 };
 };
 let HL, HF = null, HFL = null;
 for (let S = 60; ; S -= 0.05) { HL = hBuild(S); if (HL.top <= 255 && (!HFRAC || HFLIN || HFX || hfBuild(S).top <= 255)) break; }
@@ -16064,6 +16064,10 @@ isSub:
         bcc hpLt                ; < R (C clear): it may be beyond L
         ; ---- the vanishing point is right of R: the line falls to the right from L, through it ----
 hpRv:   ldy spanL
+        lda colH,y
+        sta hcur
+        eor #$fe                ; 254 is the lookup's SENTINEL for a height too tall to read, never a height (it is the highest colH there is, and
+        beq hpSa                ; the eor keeps C): a saturated high end, see hpSa
         txa                     ; (X is R; C set) the bottoms' bound is R + 1
         adc #$00
         sta isCFa+1
@@ -16085,21 +16089,27 @@ hpRv:   ldy spanL
         tax
         lda hpPA,x
         sta hpPja+1             ; the chain's entry, patched here: X is free
-        lda colH,y
-        sta hcur
+        lda hcur
         sbc #$00
         tax                     ; n
         jmp hpTa1
+hpSa:   jmp hpCh                ; (swCmp splits a span with ONE saturated end, so both are: the line between two saturated ends is flat and full
+                                ; height, and a line from the high end through the vanishing point would fall away from it, to 41 at the screen's edge.
+                                ; dxv is W and X is R still: the plain line)
 hpLt:   lda spanR
         adc vpN                 ; dvp = R - vp, 0..201 (vp < R, so it cannot wrap; vpN = -vp as a byte)
         cmp dxv
         beq hpCh
         bcc hpCh                ; dvp <= W: vp is not left of L
         ; ---- the vanishing point is left of L: the line falls to the left from R, through it (A = dvp, C set) ----
-hpLv:   ldy spanL               ; the bottoms' bound is L + 1 (the last column is L)
+hpLv:   sta dxv                 ; the error compares against dvp
+        lda colH,x
+        sta hcur
+        eor #$fe
+        beq hpSb                ; the high end saturated (the sentinel): the plain line, as hpSa
+        ldy spanL               ; the bottoms' bound is L + 1 (the last column is L)
         iny
         sty isCFd+1
-        sta dxv                 ; the error compares against dvp
         ldy dx7
         lda hpEntD+1,y          ; the slot that starts the first group: 8 - r, r = (W - 1) & 7 (the low byte of a jmp: the eight slots share a page)
         sta hpJd+1
@@ -16114,11 +16124,15 @@ hpLv:   ldy spanL               ; the bottoms' bound is L + 1 (the last column i
         tay
         lda hpPD,y
         sta hpPjd+1             ; the chain's entry, patched here: Y is free
-        lda colH,x
-        sta hcur
+        lda hcur
         sbc #$00
         tay                     ; n
         jmp hpTd1
+hpSb:   lda spanR
+        sec
+        sbc spanL
+        sta dxv                 ; W again (X is R still)
+        jmp hpCh
 hpCh:   ldy spanL               ; no vanishing point beyond the span: which end is high?
         sec
         lda colHF,y
@@ -17059,7 +17073,7 @@ hfS:    tax                     ; X = S
         and #$0f                ; q: how far into the step, in sixteenths
         ora hDI16T,y            ; + 16 * (dI & 15), dI = the step's drop in eighth pixels (<= 31): the dq table's row
         tax
-        lda hLoT,y              ; E8[k] & 7, and bit 7 set below K16: dI >= 16, the table's second page
+        lda hLoT,y              ; E8[k] & 7, and bit 7 set where dI >= 16: the table's second page (the saturated k, dI 0, are page 0: 254 exactly, the sentinel)
         bmi hfDB
         adc hDqT,x              ; (C is clear) the eighth pixels: E8[k] - dI q / 16, rounded (+4) and biased: <= 43
 hfTl:   tax

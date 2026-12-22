@@ -41,6 +41,10 @@ isSub:
         bcc hpLt                ; < R (C clear): it may be beyond L
         ; ---- the vanishing point is right of R: the line falls to the right from L, through it ----
 hpRv:   ldy spanL
+        lda colH,y
+        sta hcur
+        eor #$fe                ; 254 is the lookup's SENTINEL for a height too tall to read, never a height (it is the highest colH there is, and
+        beq hpSa                ; the eor keeps C): a saturated high end, see hpSa
         txa                     ; (X is R; C set) the bottoms' bound is R + 1
         adc #$00
         sta isCFa+1
@@ -62,21 +66,27 @@ hpRv:   ldy spanL
         tax
         lda hpPA,x
         sta hpPja+1             ; the chain's entry, patched here: X is free
-        lda colH,y
-        sta hcur
+        lda hcur
         sbc #$00
         tax                     ; n
         jmp hpTa1
+hpSa:   jmp hpCh                ; (swCmp splits a span with ONE saturated end, so both are: the line between two saturated ends is flat and full
+                                ; height, and a line from the high end through the vanishing point would fall away from it, to 41 at the screen's edge.
+                                ; dxv is W and X is R still: the plain line)
 hpLt:   lda spanR
         adc vpN                 ; dvp = R - vp, 0..201 (vp < R, so it cannot wrap; vpN = -vp as a byte)
         cmp dxv
         beq hpCh
         bcc hpCh                ; dvp <= W: vp is not left of L
         ; ---- the vanishing point is left of L: the line falls to the left from R, through it (A = dvp, C set) ----
-hpLv:   ldy spanL               ; the bottoms' bound is L + 1 (the last column is L)
+hpLv:   sta dxv                 ; the error compares against dvp
+        lda colH,x
+        sta hcur
+        eor #$fe
+        beq hpSb                ; the high end saturated (the sentinel): the plain line, as hpSa
+        ldy spanL               ; the bottoms' bound is L + 1 (the last column is L)
         iny
         sty isCFd+1
-        sta dxv                 ; the error compares against dvp
         ldy dx7
         lda hpEntD+1,y          ; the slot that starts the first group: 8 - r, r = (W - 1) & 7 (the low byte of a jmp: the eight slots share a page)
         sta hpJd+1
@@ -91,11 +101,15 @@ hpLv:   ldy spanL               ; the bottoms' bound is L + 1 (the last column i
         tay
         lda hpPD,y
         sta hpPjd+1             ; the chain's entry, patched here: Y is free
-        lda colH,x
-        sta hcur
+        lda hcur
         sbc #$00
         tay                     ; n
         jmp hpTd1
+hpSb:   lda spanR
+        sec
+        sbc spanL
+        sta dxv                 ; W again (X is R still)
+        jmp hpCh
 hpCh:   ldy spanL               ; no vanishing point beyond the span: which end is high?
         sec
         lda colHF,y
