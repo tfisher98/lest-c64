@@ -177,7 +177,7 @@ function chain(kind, b, px, py, paq) {
   let A; if (Lm === 0) A = 0; else if (kind === 'new') { const lam = R512(Lm) - R512(D); A = lam >= 0 ? 512 - t512(lam) : t512(-lam); }
   else { const lam = logq(Lm) - logq(D); A = lam >= 0 ? 512 - tOf(lam) : tOf(-lam); }
   const w = theta0 + sg * A - paq * 2, ow = ((w + 1024) % S2U + S2U) % S2U - 1024, a = Math.abs(ow); if (a > S2Q8) return null;
-  return ow >= 0 ? { c: s2C8[a], s: s2F8[a] } : { c: NLOG - 1 - s2C8[a], s: -s2F8[a] };
+  return ow >= 0 ? { c: s2C8[a], s: s2F8[a], ow } : { c: NLOG - 1 - s2C8[a], s: -s2F8[a], ow };
 }
 const bandHold = (c, s, prev) => { for (let i = prev.length - 1; i >= 0; i--) { const d = prev[i] - c; if (d === 0 || d === s) return prev[i]; } return c; };
 const hold = (FH, plo, prev) => {   // the engine's hysteresis: last frame's line within (FH-1, FH+1) stands
@@ -221,8 +221,11 @@ const METHODS = {
   'SEAMLOG512, no hold': { chain: 'new' },
   'SEAMLOG512 + hold':   { chain: 'new', hb: true },
   'SEAMLOG512 + guard':  { chain: 'new', guard: true },
+  'SEAMLOG512 + fb 0.25': { chain: 'new', fb: 0.25 },
+  'SEAMLOG512 + fb 0.5':  { chain: 'new', fb: 0.5 },
+  'SEAMLOG512 + fb 0.75': { chain: 'new', fb: 0.75 },
 };
-const guardSt = {}; const stats = {};
+const fbSt = {}; const guardSt = {}; const stats = {};
 for (const kind of ['spin', 'walk']) for (const m in METHODS) stats[`${kind}|${m}`] = { raw: [], placed: [], back: 0, flips: 0, pairs: 0, still: 0 };
 for (const n of levels) {
   let g; try { g = levelGeo(n); } catch (e) { console.error(`level ${n}: ${e.message}`); continue; }
@@ -240,6 +243,7 @@ for (const n of levels) {
           else if (cfg.chain) { const r = chain(cfg.chain, b, p.px, p.py, p.paq); if (!r) continue; FH = r.c; plo = 0; xr = r.c; cfg._r = r; }
           else { const r = seamOpt2(b, p.px, p.py, p.paq, cfg.o2); if (!r) continue; FH = Math.floor(r.x); plo = Math.floor((r.x - FH) * 256); xr = r.x; }
           let c = cfg.chain ? (cfg.hb ? bandHold(cfg._r.c, cfg._r.s, prev[m]) : cfg._r.c) : hold(FH, plo, prev[m]);
+          if (cfg.fb !== undefined) { const gk = m + b.key, ep = fbSt[gk] ?? 0, xq = Math.round(exactCol(cfg._r.ow / 2) * 4) / 4; c = Math.round(xq + cfg.fb * ep); fbSt[gk] = c - xq; }
           if (cfg.guard) { const gk = m + b.key, g = guardSt[gk]; if (g) { const mv = c - g.c; if (mv !== 0 && g.dir && Math.sign(mv) === -g.dir && Math.abs(mv) <= 1) c = g.c; guardSt[gk] = { c, dir: c !== g.c ? Math.sign(c - g.c) : g.dir }; } else guardSt[gk] = { c, dir: 0 }; }
           now[m].push(c);
           const S = stats[`${kind}|${m}`];

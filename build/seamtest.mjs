@@ -28,3 +28,23 @@ for (let mu = 0; mu < 7000; mu++) {
   if (cpu.a !== t512(mu) || cpu.x !== 5) { bad2++; if (bad2 <= 8) console.log('s2Tk MISMATCH mu', mu, 'asm t', cpu.a, 'x', cpu.x, 'model', t512(mu)); }
 }
 console.log('s2Tk: values', n2, 'differing', bad2, c2 ? 'mean cycles ' + (c2 / n2).toFixed(1) : '');
+// ---- s2Bg .. s2Dn: the column with the error feedback (SEAMLOG512 + feedback) ----
+if (S.s2Bg !== undefined && S.s2CF !== undefined) {
+  const CTR = 79.5, TANHALF = Math.tan((47 / 2) / 256 * 2 * Math.PI), Q8 = 188;
+  const X8 = [...Array(Q8 + 1)].map((_, o) => Math.round(8 * (CTR + Math.tan(o / S2U * 2 * Math.PI) / TANHALF * CTR)));
+  for (let o = 0; o <= Q8; o++) if (((mem[S.s2CF + o] + 1) & 255) !== X8[o] >> 3 || mem[S.s2FR + o] !== (X8[o] & 7)) { console.log('x8 table differs at', o); bad2++; }
+  let seed = 777; const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; };
+  let bad3 = 0, n3 = 0, off = 0;
+  for (let t = 0; t < 40000; t++) {
+    const hi = rnd(8), lo = rnd(256), ssK = rnd(64), hb = rnd(64); const er = [...Array(64)].map(() => rnd(19) - 9);
+    const m = Uint8Array.from(mem); m[S.ssK] = ssK; m[S.s2Hb] = hb; for (let i = 0; i < 64; i++) m[S.s2Er + i] = er[i] + 12;
+    const cpu = new CPU(m); cpu.pc = S.s2Bg; cpu.a = hi; cpu.y = lo; cpu.sp = 0xf0; cpu.run([S.s2Dn, S.ssOne], 3000); n3++;
+    let x8 = null;
+    if (hi === 0) { if (lo >= 256 - Q8) x8 = 1272 - X8[256 - lo]; } else if (hi === 1) { if (lo <= Q8) x8 = X8[lo]; }
+    if (x8 === null) { off++; if (cpu.pc !== S.ssOne) { bad3++; if (bad3 <= 6) console.log('expected off-screen: hi', hi, 'lo', lo); } continue; }
+    const hsh = (ssK + hb) & 63, sum = (x8 + er[hsh] + 4) & 0xffff;
+    const col = (((sum & 255) >> 3) | (((sum >> 8) << 5) & 255)) & 255, e = (((col << 3) & 255) - (x8 & 255)) << 24 >> 24, ea = (3 * e) >> 2;
+    if (cpu.pc !== S.s2Dn || m[S.ssFH] !== col || m[S.s2Ea] !== ea + 12 || m[S.s2Hx] !== hsh) { bad3++; if (bad3 <= 6) console.log('s2Bg MISMATCH hi', hi, 'lo', lo, 'asm col', m[S.ssFH], 'ea', m[S.s2Ea], 'hx', m[S.s2Hx], 'model col', col, 'ea', ea & 255, 'hx', hsh, 'pc', cpu.pc.toString(16)); }
+  }
+  console.log('s2Bg: values', n3, '(off-screen', off + ')', 'differing', bad3);
+} else console.log('s2Bg/s2X8L not in the labels: this build has no feedback');

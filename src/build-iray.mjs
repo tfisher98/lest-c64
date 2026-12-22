@@ -4320,6 +4320,17 @@ const s2At8 = s2At.map((_, i) => Math.min(255, Math.round(Math.atan(2 ** (-i / S
 //   t = s2Tab[k] - s2Drop[dI q]   k = |lambda| >> 4, q = |lambda| & 15, dI = s2Tab[k] - s2Tab[k + 1]  (s2Di holds 16 dI)
 // replacing the 7-bit mantissa's 1/64-octave log and its 256-entry atan page; the hold (SEAMHYST) goes too: build/seamsim.mjs, 120 paths: as built 20950 seam jumps and
 // 802 reversals, this chain without the hold 2328 and 672 (the as-built chain without the hold: 4916 and 1592).
+// SEAMLOG512 + the ERROR FEEDBACK (2026-12-22): x8[o] = 8 * the exact column of a bearing o eighth units off the view, kept as the column's floor c less one (s2CF) and the
+// eighth f (s2FR), the line's column = (x8 + adj + 4) >> 3 = c + ((f + adj + 4) >> 3), with adj = 3/4 of the rounding error e = 8 col - x8 this boundary had last frame
+// (s2Er holds adj + 12, 64 entries at a hash of its plane and coordinate: a collision is
+// only a small bias), stored when the line is placed. Build/seamsim.mjs, e8s: seam jumps 348 and reversals 578 (no feedback 2,328 and 672; the old band hold 18,486 and 684).
+const S2X8 = [...Array(S2Q8 + 1)].map((_, o) => Math.round(8 * (CTR + Math.tan(o / S2U * 2 * Math.PI) / TANHALF * CTR)));
+const S2CF = S2X8.map(v => ((v >> 3) - 1) & 255), S2FR = S2X8.map(v => v & 7);
+// the feedback's two lookups, by m = f + u (u = adj + 12 in 3..21, so m < 29): K' = m >> 3 (the carry of f + adj + 4, plus one), and the next u = 6 K' + 6 - ceil (3 f / 4)
+const S2KB = [...Array(29)].map((_, m) => m >> 3), S2K6 = S2KB.map(k => 6 * k), S2GZ = [...Array(8)].map((_, f) => 6 - Math.ceil(3 * f / 4));
+{ let u = new Set([12]), grow = true;   // adj stays in -9..9: closed under the update
+  while (grow) { grow = false; for (const x of [...u]) for (let f = 0; f < 8; f++) { const n = 6 * ((f + x) >> 3) + S2GZ[f]; if (!u.has(n)) { u.add(n); grow = true; } } }
+  if (Math.min(...u) < 3 || Math.max(...u) > 21) throw new Error('feedback state out of range'); }
 const S2TAB = [...Array(129)].map((_, k) => Math.min(255, Math.round(Math.atan(2 ** (-k / 32)) / (2 * Math.PI) * S2U)));
 const S2DI = [...Array(128)].map((_, k) => (S2TAB[k] - S2TAB[k + 1]) << 4);
 const S2E2 = [...Array(25)].map((_, h) => h < 1 ? 0 : 2 * (8 + Math.floor(Math.log2(h))));   // 2 e for a high byte h >= 1: the high byte of 512 e
@@ -4395,6 +4406,20 @@ const s2Setup = () => `        ; ---- SEAMLOG: this span's wall plane, once (see
         ldy faceIdT,x
         lda runPFT,y
         tay                     ; Y = runPFT: bit 6 the axis (set: a y-plane), bits 0-4 the plane
+        and #$1f
+        sta s2Hb
+        asl
+        asl
+        adc s2Hb                ; 5 plane (the shifts leave C clear)
+        sta s2Hb
+        tya
+        and #$40
+        beq s2Hn
+        lda s2Hb
+        clc
+        adc #$0b                ; + 11 for a y-plane: the hash of a boundary is (k + that) & 63 -- a small table at it keeps its last rounding error
+        sta s2Hb
+s2Hn:   tya                     ; (A is runPFT again for the test below)
         and #$40
         bne s2Yp
         lda py                  ; an x-plane: along is y, out is x
@@ -4547,7 +4572,7 @@ const SEAMPW = +(process.env.SEAMPW ?? 4);
 if (SEAMPW && SEAMPW < 3) throw new Error(`SEAMPW=${SEAMPW}: 4K/n must fit a byte, so n >= 3`);
 const PW4C = SEAMPW ? Math.round(4 * NLOG / (FOV / 256 * 2 * Math.PI) / SEAMPW) : 0;
 if (SEAMPW !== 4) DIAG.push(`SEAMPW=${SEAMPW}`);
-const HYSN = 8;                        // band slots. Overflow just skips the band for the extras,
+const HYSN = 12;                        // band slots. Overflow just skips the band for the extras,
                                         // which is last frame's behaviour, so it degrades quietly.
 // CVXSEAM (now simply how it works): a run end gets its seam whether the corner is concave or convex.
 // They were dropped from convex ends because the silhouette there already steps 20+ rows so
@@ -6359,7 +6384,7 @@ Object.assign(RUNTIME_BUFS, {
   // The seam-stability and seam-edge scratch, declared so their two pages stop being written off
   // whole. Between them they are 63 bytes; they were holding down 512.
   ssPU: 1, ssPUL: 1, ssKLo: 1, ssKHi: 1,
-  shD: 2, smLo: 1, smHi: 1, sHyP: 8, sHyD: 8, sHyC: 8, sHyCD: 8, sHyPN: 1, sHyN: 1,
+  shD: 2, smLo: 1, smHi: 1, sHyP: 12, sHyC: 12, sHyPN: 1, sHyN: 1,
   // The per-column and per-char-column tables. Each was reserved as a whole page for want of a
   // declared length; these are their real extents, and they are what the indexing already
   // assumes -- bndT by span index (< NBND), faceIdT/remLoT by logical column, the six caches by
@@ -11400,12 +11425,10 @@ smHi    = $915b
 ; No seam identity is needed or wanted here -- run ids renumber every frame -- so the match is
 ; pure proximity, which is exactly what the band means.
 ; (Hand-placed in a gap below the old holeSeeT before compaction; it rehomes them like every RAM equate.)
-sHyP    = $915d                 ; ${HYSN} columns: last frame's placed panel lines, and each one's DIRECTION (sHyD: $ff left, 0, $01 right)
-sHyD    = $9165
-sHyC    = $916d                 ; ...and this frame's, being collected (sHyCD their directions)
-sHyCD   = $9175
-sHyPN   = $917d
-sHyN    = $917e
+sHyP    = $915d                 ; 12 columns
+sHyC    = $9169                 ; 12 columns
+sHyPN   = $9175
+sHyN    = $9176
 plo     = $9a                   ; mul8's and sideMul24's low byte (the high byte comes back in A)
 phi     = $9b                   ; a caller's copy of that high byte, where it needs one later
 cx0     = $82                   ; collision box corners, in map cells
@@ -12454,16 +12477,7 @@ ${NORAY ? '        jmp subDn' : ''}
 ${[...Array(NCELL)].map((_, i) => `        sta cstepT+${i}`).join('\n')}${SEAMS ? `
         lda #${hx(SOLID)}       ; and every wall column back to a plain fill
 ${[...Array(NCELL)].map((_, i) => `        sta seamT+${i}`).join('\n')}${SEAMDBG ? '\n        pha\n        lda #$00\n        sta sdbgN\n        pla' : ''}
-${SEAMLOG ? `        ldx sHyN                ; roll the guard's lines forward one frame: columns and directions
-        stx sHyPN
-        beq sHyCd
-sHyCp:  lda sHyC-1,x
-        sta sHyP-1,x
-        lda sHyCD-1,x
-        sta sHyD-1,x
-        dex
-        bne sHyCp
-sHyCd:  stx sHyN                ; X = 0 both ways here` : `        ldx sHyN                ; roll the band forward one frame: only the sHyN lines placed last
+${SEAMLOG ? '' : `        ldx sHyN                ; roll the band forward one frame: only the sHyN lines placed last
         stx sHyPN               ;   frame (ssHyL reads sHyP below sHyPN and nothing else does, so
         beq sHyCd               ;   the rest were never worth copying: 2026-12-11, it copied all
 sHyCp:  lda sHyC-1,x            ;   ${HYSN}, ~165 cycles a frame for the usual 0-2). A is dead here --
@@ -12995,7 +13009,13 @@ ${PIVLAB ? '        lda #$00\n        sta plPN                ; PIVLAB: this fra
         lda pa
         sbc opaH
         sta pvTH
-        asl pvTL                ; <<2 and take the high byte IS >>6, sign intact: DT_MAX caps
+${SEAMLOG ? `        clc                     ; SEAMLOG: a turn of more than 24 units (a frame's most is DT_MAX x 192 / 256) is a jump: the seam errors start over
+        adc #$18
+        cmp #$31
+        bcc s2Ja
+        jsr s2Clr
+s2Ja:
+` : ''}        asl pvTL                ; <<2 and take the high byte IS >>6, sign intact: DT_MAX caps
         rol pvTH                ; the turn at 32 ticks x 192 = 6144, and 6144<<2 still fits 16
         asl pvTL                ; bits. Without that cap this would silently wrap.
         rol pvTH
@@ -13009,7 +13029,12 @@ ${PIVLAB ? '        lda #$00\n        sta plPN                ; PIVLAB: this fra
         lda px+1
         sbc opxH
         sta pvTH
-        jsr pvClmp
+${SEAMLOG ? `        beq s2Jb              ; SEAMLOG: a step of a cell or more (a frame's most is half a cell) is a jump
+        cmp #$ff
+        beq s2Jb
+        jsr s2Clr
+s2Jb:
+` : ''}        jsr pvClmp
         jsr pvC63
         sta pvDX
         lda py
@@ -13019,7 +13044,12 @@ ${PIVLAB ? '        lda #$00\n        sta plPN                ; PIVLAB: this fra
         lda py+1
         sbc opyH
         sta pvTH
-        jsr pvClmp
+${SEAMLOG ? `        beq s2Jc              ; SEAMLOG: a step of a cell or more (a frame's most is half a cell) is a jump
+        cmp #$ff
+        beq s2Jc
+        jsr s2Clr
+s2Jc:
+` : ''}        jsr pvClmp
         jsr pvC63
         sta pvDY
         ; ---- how much of the prediction does this frame actually need? ----
@@ -13144,7 +13174,26 @@ pvStl:  inc pvMode
         bne pvMDn
         inc pvMode
 pvMDn:
-        ; ---- this viewpoint becomes next frame's reference ----
+${SEAMLOG ? `        ; ---- SEAMLOG: the seams' error table starts over when the view is STILL (once, on the first still frame: the lines are then where they truly round to
+        ;   and stay there, build/_still.mjs) or has JUMPED (above). pvMode 2: no translation and under a quarter unit of turn: the exact angle says whether any.
+        lda pvMode
+        cmp #$02
+        bne s2Mo
+        lda paF
+        cmp opaL
+        bne s2Mo
+        lda pa
+        cmp opaH
+        bne s2Mo
+        lda s2Cl
+        bne s2Mk                ; already cleared since the view last moved
+        inc s2Cl
+        jsr s2Clr
+        jmp s2Mk
+s2Mo:   lda #$00
+        sta s2Cl
+s2Mk:
+` : ''}        ; ---- this viewpoint becomes next frame's reference ----
         lda paF
         sta opaL
         lda pa
@@ -13345,7 +13394,14 @@ ${PROFSUB ? '        jsr pfT14\n' : ''}        jsr castRay
 ${PROFSUB ? '        jsr pfT12              ; ray: hit + height + the stores\n' : ''}        lda #${NLOG - 1}
         sta stackLT             ; ...on the stack
 ${PROFSUB ? '        jsr pfT14\n        jsr castRay\n        jsr pfT12              ; ray: hit + height + the stores\n        rts\n' : '        jmp castRay             ; (a tail call: the sweep reloads everything it reads)\n'}
-; pvC63: signed A -> clamped to +-63, so the step's length doubled (pvR2) fits a byte
+${SEAMLOG ? `; s2Clr: the seam error table back to adj 0 (u = 12). Clobbers A, X.
+s2Clr:  ldx #$3f
+        lda #$0c
+s2Cq:   sta s2Er,x
+        dex
+        bpl s2Cq
+        rts
+` : ''}; pvC63: signed A -> clamped to +-63, so the step's length doubled (pvR2) fits a byte
 pvC63:  cmp #$80
         bcs pc63n
         cmp #$40
@@ -15233,7 +15289,27 @@ ${SEAMLOG ? '' : `        sta ssW                 ; span width in columns
         ; one compare -- no arithmetic, and it lands BEFORE calcU and the divide, which is where
         ; the cost actually is. Keep the TALLER end: a span running away from you still has a
         ; near end worth marking, and only when BOTH ends are small is there nothing to see.
-        ldx spanL
+${HFRAC ? `        ; (HFRAC: colH is FLOORED, the integer build's was rounded -- an end passes at SEAMFAR - 1 and half a pixel or more, colHF >= 4)
+        ldx spanR
+        lda colH,x
+        cmp #${hx(SEAMFAR)}
+        bcs ssTall
+        cmp #${hx(SEAMFAR - 1)}
+        bne ssFaL
+        lda colHF,x
+        cmp #$04
+        bcs ssTall
+ssFaL:  ldx spanL
+        lda colH,x
+        cmp #${hx(SEAMFAR)}
+        bcs ssTall
+        cmp #${hx(SEAMFAR - 1)}
+        bne ssDn                ; too far for a one-pixel line to read as panelling
+        lda colHF,x
+        cmp #$04
+        bcc ssDn
+ssTall: ldx spanR
+` : `        ldx spanL
         lda colH,x
         ldx spanR
         cmp colH,x
@@ -15241,7 +15317,7 @@ ${SEAMLOG ? '' : `        sta ssW                 ; span width in columns
         lda colH,x
 ssTall: cmp #${hx(SEAMFAR)}
         bcc ssDn                ; too far for a one-pixel line to read as panelling
-` : ''}
+`}` : ''}
 ${SEAMCNT ? `        inc ssNear\n        bne ssNearX\n        inc ssNear+1\nssNearX:\n` : ''}        ; Cheap reject FIRST. idT already holds the hit cell at both ends, and the cell
         ; coordinate along the face is the whole question: same cell, no boundary. 65% of
         ; spans stop on this test, which is exactly why u is derived here instead of in
@@ -15527,20 +15603,40 @@ s2Bg:   and #$07                ; on the screen: w (mod 2048) within ${S2Q8} eig
         bne s2Of
         cpy #${S2Q8 + 1}               ; high byte 1: o = Y, right of centre (or on it)
         bcs s2Of
-        lda s2C8D,y             ; the target is the column itself (ssFH is it under SEAMLOG; seamOne's
-        sta ssFH                ;   is the column below a fraction, plo)
+        lda s2CF,y
+        sta ssFH                ; the column's floor less one (x8 = 8 (c) + f)
+        ldx s2FR,y              ; X = f, the eighth: x8 mod 8
+s2Fb:   lda ssK                 ; the hash of this boundary: (k + 5 plane + 11 axis) & 63
+        clc
+        adc s2Hb
+        and #$3f
+        sta s2Hx
+        tay
+        txa
+        clc
+        adc s2Er,y              ; m = f + u: u = adj + 12 last frame's, stored (adj in -9..9), so m = f + adj + 4 + 8
+        tay
+        lda s2K6,y              ; 6 (m >> 3)
+        adc s2Gz,x              ; + 6 - ceil (3 f / 4): u' = adj' + 12, adj' = floor (3 e / 4) of e = 8 K - f (K = m >> 3 less one, the carry out of f + adj + 4)
+        sta s2Ea                ; what the next frame adds here, stored once the line is placed
+        lda s2Kb,y              ; m >> 3: the column is c - 1 + that (a negative sum: well past 159, ssHyD throws it out)
+        adc ssFH
+        sta ssFH
         jmp s2Dn
 s2BL:   cpy #${256 - S2Q8}             ; |o| = 256 - Y, at most ${S2Q8} (and never 0: Y >= ${256 - S2Q8} here)
         bcc s2Of
         tya
         eor #$ff
-        tay
-        iny                     ; Y = |o|
-        lda #${NLOG - 1}               ; the mirror: column 159 - s2C8D[|o|]...
+        tay                     ; Y = |o| - 1: the tables below start one on
+        lda #$00
         sec
-        sbc s2C8D,y
+        sbc s2FR+1,y            ; the mirror, 8 * 159 - x8: f' = - f (mod 8), c' = 159 - c - (f <> 0); C = (f = 0)
+        and #$07
+        tax                     ; X = f'
+        lda #${NLOG - 3}               ; c' - 1 = 157 - (c - 1) - (f <> 0)
+        sbc s2CF+1,y
         sta ssFH
-        jmp s2Dn
+        jmp s2Fb
 s2Ge:   ldx s2BRH               ; |L| >= D: 90 degrees - t(lambda) -- so the base a quarter turn
         lda s2S                 ;   round, the way A would have gone, and t the other way
         eor #$80
@@ -15687,48 +15783,7 @@ ssOff:  tax                     ; offset = (t * width) >> 8
         adc spanL               ;   what the band has to be measured against -- rounding is the
                                 ;   step it exists to override, so it cannot come first.
         sta ssFH
-`}${SEAMLOG ? `        ; ---- the REVERSAL GUARD (SEAMLOG512): a line that stepped back the way it came stays where it was ----
-        ; The chain is precise, so no band hold (it made a line sit and then jump two columns: seam jumps 2,328 -> 18,486 in build/seamsim.mjs). What a hold bought was the walking test's
-        ; backsteps (a line moving against its true motion, build/seammodel.mjs: 1.3 -> 0.8 with the band, 0.6 with this): so only THAT is held. Last frame's lines within one column of the
-        ; target are the same line (the four-column rule keeps two apart); it carries its direction; a one-column step against that direction is not taken.
-        lda #$00
-        sta s2Fs                ; this line's direction: none yet
-        ldx sHyPN
-        beq ssHyR               ; nothing placed last frame
-        dex
-ssHyL:  lda sHyP,x
-        sec
-        sbc ssFH                ; p - c
-        beq ssHyS
-        cmp #$01
-        beq ssHyM               ; p = c + 1: the step is to the left
-        cmp #$ff
-        beq ssHyP               ; p = c - 1: the step is to the right
-        dex
-        bpl ssHyL
-ssHyR:  lda ssFH
-        jmp ssHyD
-ssHyS:  lda sHyD,x              ; the same column: the direction carries over
-        sta s2Fs
-        jmp ssHyR
-ssHyM:  lda sHyD,x
-        cmp #$01
-        bne ssHyMl              ; it was not going right: stepping left is no reversal
-        sta s2Fs                ; going right and asked to go left: stays
-        lda sHyP,x
-        jmp ssHyD
-ssHyMl: lda #$ff
-        sta s2Fs
-        bne ssHyR               ; always
-ssHyP:  lda sHyD,x
-        cmp #$ff
-        bne ssHyPl
-        sta s2Fs
-        lda sHyP,x
-        jmp ssHyD
-ssHyPl: lda #$01
-        sta s2Fs
-        bne ssHyR               ; always
+`}${SEAMLOG ? `        lda ssFH                ; SEAMLOG512: no hold -- the chain is precise, and a hold made a line sit and then jump two columns (build/seamsim.mjs)
 ` : `        ; ---- hold last frame's line while the solve stays within one column of it ----
         ; The target is FH + plo/256, so a previous line at c is inside the open band (FH-1, FH+1)
         ; exactly when c - FH is 0 or 1: at c = FH the gap is plo/256 < 1, at c = FH+1 it is
@@ -15797,8 +15852,15 @@ ${SEAMCUT ? `        ; ---- too short a wall here to carry a line? ----
         ; where the wall crosses SEAMCUT, from the end heights, and this compared the column with it.)
         lda colH,y
         cmp #${hx(SEAMCUT)}
+${HFRAC ? `        bcs ssCutK              ; HFRAC: colH is the height FLOORED, the integer build's was rounded: a line also passes at SEAMCUT - 1 and half a pixel
+        cmp #${hx(SEAMCUT - 1)}         ;   or more (colHF >= 4), or the far wall of a big room (10.9 rows) lost every line
+        bne ssOne
+        lda colHF,y
+        cmp #$04
         bcc ssOne
-` : ''}        ; ---- keep at least four columns between any two lines ----
+ssCutK:
+` : `        bcc ssOne
+`}` : ''}        ; ---- keep at least four columns between any two lines ----
         ; This was "the cell and both its neighbours must be unmarked" -- the same blunt instrument
         ; the corner rule used to be, and it fails the same way. It is quantised to CELLS, so the
         ; gap it actually enforces runs anywhere from 5 to 11 columns depending where the cell
@@ -15875,14 +15937,9 @@ ssDx:
         and #$03
         ora #${hx(SEAM0)}
         sta seamT,x
-${SEAMLOG ? `        ldx sHyN                ; only lines that SURVIVED every test are remembered (column and direction): a rejected one is not on screen
-        cpx #${HYSN}
-        bcs ssOne
-        lda ssCol
-        sta sHyC,x
-        lda s2Fs
-        sta sHyCD,x
-        inc sHyN
+${SEAMLOG ? `        ldx s2Hx                ; the line is placed: the rounding error it will carry into the next frame
+        lda s2Ea
+        sta s2Er,x
 ` : `        ldx sHyN                ; only lines that SURVIVED every test become band centres:
         cpx #${HYSN}            ;   a rejected one is not on screen to be held still
         bcs ssOne
@@ -17379,7 +17436,9 @@ smC:    clc                     ; the low add carried: 1 more into the high byte
         sbc f0LoT,x
         sta s1
         lda #$01
-        bne smS3                ; always
+        adc f0HiT,y             ; the tail of smS3, again here: a branch back to it crossed into the run before, and the hot-loop pad between the two
+        sbc f0HiT,x             ;   (build/_pd.mjs: 155 bytes) pushed that out of range, grew this run by 3 and overlapped the next, in the music build
+        rts
 
 ; ---- raster IRQ: count video frames ----
 ; Two raster IRQs per frame implement the mirror trick. Charset B is charset A with every
@@ -25566,7 +25625,12 @@ vpT:    ${chunk(VPTAB, 32).trim()}
 s2Di:   ${chunk(S2DI, 32).trim()}
 s2Drop: ${chunk(S2DROP, 32).trim()}
 s2E2T:  ${chunk(S2E2, 32).trim()}
-s2C8D:  ${chunk(s2C8, 32).trim()}
+s2CF:   ${chunk(S2CF, 32).trim()}
+s2Kb:   !byte ${S2KB.join(',')}
+s2Gz:   !byte ${S2GZ.join(',')}
+s2FR:   ${chunk(S2FR, 32).trim()}
+s2Er:   !fill 64, 12            ; per hash: the adj + 12 the next frame adds (starts at adj 0 with the image)
+; (the feedback's tables are laid out so that none of them crosses a page in the range it is read over: s2CF, s2Kb, s2Gz in one page, s2FR and s2Er in the next, s2K6 after the vars)
 ${S2SH ? '' : `s2EL:   !byte ${s2E.map(v => v & 255).join(',')}
 s2EH:   !byte ${s2E.map(v => v >> 8).join(',')}
 `}s2PL:   !byte 0                 ; SEAMLOG's per-span state (see the setup in front of ssLp)
@@ -25583,6 +25647,11 @@ s2VH:   !byte 0
 s2SgN:  !byte 0
 s2Lo:   !byte 0
 s2Nc:   !byte 0
+s2Hb:   !byte 0                 ; the hash's base for this span, the hash of this boundary and what is carried
+s2Hx:   !byte 0
+s2Ea:   !byte 0
+s2Cl:   !byte 0                 ; set once the table was cleared for a still view, until the view moves
+s2K6:   !byte ${S2K6.join(',')}
 ` : ''}        * = ${hx16(ORB_VART)}
 orbVarT: !byte ${orbVarT.slice(0, VAR_CLAMP + 1).join(',')}
         ; ---- the angel's distance maps, its pathing code, and its queue ----
@@ -31709,7 +31778,7 @@ try {
   }
   // rayAll's band roll copies sHyN entries (2026-12-11), so sHyN must start at 0 <= HYSN: it is
   // only ever written 0 there or stepped under a cpx #HYSN, so its first value is the image's.
-  if (SEAMS) {
+  if (SEAMS && !SEAMLOG) {
     const a = r.labels.sHyN, org = r.prg[0] | r.prg[1] << 8;
     if (a === undefined || a < org || a - org + 2 >= r.prg.length || r.prg[a - org + 2] !== 0)
       throw new Error(`sHyN at ${hx16(a ?? 0)}: the image must load it as 0 -- rayAll's band roll copies that many entries`);

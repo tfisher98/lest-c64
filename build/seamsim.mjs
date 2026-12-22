@@ -23,6 +23,7 @@ const logq = v => { const e = 31 - Math.clz32(v); const m = e >= 7 ? v >> (e - 7
 const tOf = lam => { let y = 0; while (lam >= 256) { lam -= S2S; y++; if (y >= 8) return 0; } return s2At8[lam] >> y; };
 // the engine's angle off the normal, in eighths: L, D 8.8 magnitudes (L may be 0)
 const angEng = (L, D) => { if (L === 0) return 0; const lam = logq(L) - logq(D); return lam >= 0 ? 512 - tOf(lam) : tOf(-lam); };
+const X8 = [...Array(189)].map((_, i) => Math.round(8 * (CTR + Math.tan(i / S2U * 2 * Math.PI) / TANHALF * CTR)));
 const atanX = m => Math.atan(2 ** (-m / S2S)) / (2 * Math.PI) * S2U;
 const angExact = (L, D) => Math.atan2(L, D) / (2 * Math.PI) * S2U;
 const colOf = o => { const a = Math.abs(o); if (a > S2Q8) return null; return o >= 0 ? { c: s2C8[a], s: s2F8[a] } : { c: NLOG - 1 - s2C8[a], s: -s2F8[a] }; };
@@ -39,6 +40,7 @@ const PER = +(process.env.PER ?? 0), LV = process.env.LEVELS ? process.env.LEVEL
 const paths = PATHS.filter(p => !LV || LV.includes(p.id));
 const norm8 = x => ((x % S2U) + S2U) % S2U;
 // one frame's placed lines for a mode: [{ c, cells rows }] from the pose
+const ERR = []; const fbErr = new Map(); let fbNew = new Map();
 const frameLines = (L, s, prev, mode, info) => {
   const casts = []; for (let c = 0; c < NLOG; c++) casts.push(M.castInt(L, s.px16, s.py16, s.paq + M.rayOffQ[c]));
   const d = casts.map(r => r ? Math.min(24 * 256 - 1, Math.max(1, r.d256)) : 1);
@@ -75,17 +77,22 @@ const frameLines = (L, s, prev, mode, info) => {
             const lam = P.M >= 16 ? P.S * Math.log2(Lm / D) : lg(Lm) - lg(D), T = P.T ?? P.S, tab = i => Math.round(Math.atan(2 ** (-i / T)) / (2 * Math.PI) * S2U * P.F) / P.F, q = m => { const u = m * T / P.S, i0 = Math.floor(u), f = u - i0; return P.T && P.T !== P.S ? tab(i0) * (1 - f) + tab(i0 + 1) * f : tab(Math.round(u)); }; A = lam >= 0 ? 512 - q(P.M >= 16 ? lam : Math.round(lam)) : q(P.M >= 16 ? -lam : Math.round(-lam));  if (P.R !== 0) A = Math.round(A * P.F) / P.F; } else { const lam = mode.lgEx ? 64 * Math.log2(Lm / D) : logq(Lm) - logq(D);
             if (mode.atEx) A = lam >= 0 ? 512 - atanX(lam) : atanX(-lam); else { const li = Math.round(lam); A = li >= 0 ? 512 - tOf(li) : tOf(-li); } }
           const w = theta0 + sg * A - view8;
-          const ow = ((w + 1024) % S2U + S2U) % S2U - 1024;          // wrapped to -1024..1023
+          let ow = ((w + 1024) % S2U + S2U) % S2U - 1024;
+          if (mode.fa) { const kid = (yp ? 7 : 0) + plane * 24 + k, ep = fbErr.get(kid) ?? 0, wi = Math.round(w + mode.fa * ep); fbNew.set(kid, wi - w); fbNew.set("k:" + key, kid); ow = ((wi + 1024) % S2U + S2U) % S2U - 1024; }          // wrapped to -1024..1023
           let pc, ps;
           if (mode.clEx || mode.P) { const ex = colExact(ow); if (Math.abs(ow) > S2Q8 + 1) { rej("offscreen"); continue; } pc = Math.round(ex); ps = ex < pc ? -1 : ex > pc ? 1 : 0; }
           else { const r = colOf(Math.round(ow)); if (!r) { rej("offscreen"); continue; } pc = r.c; ps = r.s; }
           let col = pc, dir = 0;
+          if (mode.e8s) { const o = ow, a = Math.abs(o); if (a > 188) { rej("offscreen"); continue; } const x8 = o >= 0 ? X8[a] : 1272 - X8[a], hsh = (k + 5 * plane + 11 * (yp ? 1 : 0)) & (mode.e8s.n - 1), adj = ERR[hsh] ?? 0, c = (x8 + adj + 4) >> 3; col = c; const e = 8 * c - x8; fbNew.set("k:" + key, hsh); fbNew.set(hsh, (mode.e8s.a * e) >> mode.e8s.sh); }
+          if (mode.fb) { const F = mode.fb, xq = Math.round(colExact(ow) * F.q) / F.q, kid = F.n ? ((yp ? 1 : 0) * 7 + plane * 24 + k) % F.n : key, ep = fbErr.get(kid) ?? 0; col = Math.round(xq + F.a * ep); fbNew.set(kid, col - xq); fbNew.set("k:" + key, kid); }
           if (mode.guard) { for (const [p, pd] of prev) if (Math.abs(p - pc) <= (mode.guard === 2 ? 2 : 1)) { const m = pc - p; if (m !== 0 && pd && Math.sign(m) === -pd) { col = p; dir = pd; } else { dir = m ? Math.sign(m) : pd; } break; } }
-          else if (!mode.guard && hold && prev.size) for (const p of prev) if (p - pc === 0 || p - pc === ps) { col = p; break; }
+          else if (!mode.fb && !mode.guard && hold && prev.size) for (const p of prev) if (p - pc === 0 || p - pc === ps) { col = p; break; }
           if (col < 0 || col >= NLOG) { rej("offscreen"); continue; }
           if (col < a + 4 || col > b - 3) { rej("corner"); continue; }
           if (h[col] < SEAMCUT) { rej("height"); continue; }
           if (lines.some(l => Math.abs(l.c - col) < 4) || mine.some(l => Math.abs(l.c - col) < 4)) { rej("spacing"); continue; }
+          if (mode.e8s && fbNew.has("k:" + key)) { const hh = fbNew.get("k:" + key); ERR[hh] = fbNew.get(hh); }
+          if ((mode.fb || mode.fa) && fbNew.has("k:" + key)) { const kk = fbNew.get("k:" + key); fbErr.set(kk, fbNew.get(kk)); }
           mine.push({ c: col, ex: (mode.clEx || mode.P ? colExact(ow) : colExact(ow)), h: h[col], key, dir: mode.guard ? dir : 0 }); if (info) info.placed.add(key);
         }
         lines.push(...mine);
@@ -99,6 +106,7 @@ const frameLines = (L, s, prev, mode, info) => {
 const rowsOf = h => { const rs = Math.ceil((100 - Math.min(100, h)) / 8); const out = []; for (let r = rs; r <= 12; r++) out.push(r); return out; };
 const RV = { same: 0, diffAlive: 0, diffGone: 0, diffNew: 0 }; const TOT = { krev: 0, kback: 0, kmoves: 0, jump: 0, fast: 0, osc: 0, moves: 0 }; const KIND = { swap: 0, pres: 0 }; const WHY = {}; const FLK = {};
 const runPath = (p, mode) => {
+  fbErr.clear(); ERR.length = 0;
   const L = levels[p.id] ??= M.loadLevel(p.id), poses = synth(p);
   let kprev = null; const kline = new Map(); const SS = { jump: 0, fast: 0, osc: 0, moves: 0 }; let sprev = null, scame = null;
   const gone = new Map(); let pinfo = null, prows = new Map(); let prev = mode.guard ? new Map() : new Set(); const cells = new Int8Array(40 * 13); const hist = [];   // per cell: [last state, len, prev state]
@@ -134,10 +142,10 @@ const runPath = (p, mode) => {
   return 2 * ret;   // both halves
 };
 const X3 = { lgEx: true, atEx: true, clEx: true };
-const MODES0 = { asm: { ASM: true, noh: true }, asmg: { ASM: true, noh: true, guard: 1 }, asmg2: { ASM: true, noh: true, guard: 2 }, asmh: { ASM: true }, eng: {}, exact: X3, noh: { noh: true }, exactnoh: { ...X3, noh: true },
+const MODES0 = { e8s: { ASM: true, noh: true, e8s: { a: 3, sh: 2, n: 32 } }, e8s5: { ASM: true, noh: true, e8s: { a: 1, sh: 1, n: 32 } }, e8s32: { ASM: true, noh: true, e8s: { a: 3, sh: 2, n: 64 } }, fb50n16: { ASM: true, noh: true, fb: { a: 0.5, q: 4, n: 16 } }, fb50n32: { ASM: true, noh: true, fb: { a: 0.5, q: 4, n: 32 } }, fb50n64: { ASM: true, noh: true, fb: { a: 0.5, q: 4, n: 64 } }, fb50n128: { ASM: true, noh: true, fb: { a: 0.5, q: 4, n: 128 } }, fb50n256: { ASM: true, noh: true, fb: { a: 0.5, q: 4, n: 256 } }, fb0: { ASM: true, noh: true, fb: { a: 0, q: 4 } }, fb25: { ASM: true, noh: true, fb: { a: 0.25, q: 4 } }, fb50: { ASM: true, noh: true, fb: { a: 0.5, q: 4 } }, fb75: { ASM: true, noh: true, fb: { a: 0.75, q: 4 } }, fb100: { ASM: true, noh: true, fb: { a: 1, q: 4 } }, fb50q8: { ASM: true, noh: true, fb: { a: 0.5, q: 8 } }, fb50q2: { ASM: true, noh: true, fb: { a: 0.5, q: 2 } }, asm: { ASM: true, noh: true }, asmg: { ASM: true, noh: true, guard: 1 }, asmg2: { ASM: true, noh: true, guard: 2 }, asmh: { ASM: true }, eng: {}, exact: X3, noh: { noh: true }, exactnoh: { ...X3, noh: true },
   lg: { lgEx: true }, at: { atEx: true }, cl: { clEx: true }, lgat: { lgEx: true, atEx: true }, atcl: { atEx: true, clEx: true }, lgcl: { lgEx: true, clEx: true },
   lgn: { lgEx: true, noh: true }, atn: { atEx: true, noh: true }, cln: { clEx: true, noh: true }, lgatn: { lgEx: true, atEx: true, noh: true }, atcln: { atEx: true, clEx: true, noh: true }, lgcln: { lgEx: true, clEx: true, noh: true } };
-const MODES = new Proxy(MODES0, { get: (o, k) => { if (typeof k === "string" && k.startsWith("p:")) { const [M, S, F, h, T, R] = k.slice(2).split(",").map(Number); return { P: { M, S, F, T, R }, noh: !h }; } return o[k]; } });
+const MODES = new Proxy(MODES0, { get: (o, k) => { if (typeof k === "string" && k.startsWith("pa:")) { const [F, al] = k.slice(3).split(",").map(Number); return { P: { M: 9, S: 512, F, T: 32, R: 1 }, noh: true, fa: al }; } if (typeof k === "string" && k.startsWith("pf:")) { const [M, S, F, T, al, q] = k.slice(3).split(",").map(Number); return { P: { M, S, F, T, R: 1 }, noh: true, fb: { a: al, q } }; } if (typeof k === "string" && k.startsWith("p:")) { const [M, S, F, h, T, R] = k.slice(2).split(",").map(Number); return { P: { M, S, F, T, R }, noh: !h }; } return o[k]; } });
 
 for (const name of modes) {
   const mode = MODES[name]; if (!mode) throw new Error('mode ' + name);
