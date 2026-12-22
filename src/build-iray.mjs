@@ -4281,6 +4281,10 @@ const SEAMS = process.env.SEAMS !== '0';
 // smaller -- no exponent table, and its log is a shift -- and S=64/M=8 is 64 bytes of mantissa larger.
 // SEAMLOG=0 builds seamOne's interpolation; SEAMLOGS=48 the S=48 tables, SEAMLOGM=8 an 8-bit mantissa.
 const SEAMLOG = SEAMS && process.env.SEAMLOG !== '0';
+// CORNERFO=1 (OFF by default): a corner whose columns are within SEAMTIE rows of each other puts its line on the end column of the wall that is face-on to the VIEW (see subCvM)
+// instead of always the left one. It does that (115 of 120 right where the old rule gave 0 of 84, build/_csan.mjs) but the one-sided tie band makes the choice flip when the left column is
+// 1-3 rows TALLER, and shimmer's seam reversals doubled (1539 -> 3016). Off until the band is symmetric and that is measured again.
+const CORNERFO = SEAMLOG && process.env.CORNERFO === '1';
 const RCPY = PIVOT && SEAMLOG && process.env.RCPY !== '0';   // see the log-domain hint term near hBuild
 if (HFX && !RCPY) throw new Error('HFRAC=4 needs RCPY (the pivot reads what castRay parks)');
 if (RCPY && !HFX) {
@@ -12517,7 +12521,12 @@ ${HZ_ANY ? `        jsr lxHaz               ; the run tables are patched for the
         asl tmp
         rol paqL
         rol paqH                ; and once more: >> 6, the 10 bits the tables are indexed by
-${SEAMLOG ? `        asl tmp                 ; SEAMLOG: the view in EIGHTH units, >> 5, for the seam bearings
+${CORNERFO ? `        lda pa                  ; CORNERFO: which axis is face-on to the view: bit 6 of pa + 32 (256 to the circle, 0 = along +x) = $40 (a y-plane) or 0
+        clc
+        adc #$20
+        and #$40
+        sta s2Fo
+` : ''}${SEAMLOG ? `        asl tmp                 ; SEAMLOG: the view in EIGHTH units, >> 5, for the seam bearings
         lda paqL
         rol
         sta s2VL
@@ -13394,14 +13403,7 @@ ${PROFSUB ? '        jsr pfT14\n' : ''}        jsr castRay
 ${PROFSUB ? '        jsr pfT12              ; ray: hit + height + the stores\n' : ''}        lda #${NLOG - 1}
         sta stackLT             ; ...on the stack
 ${PROFSUB ? '        jsr pfT14\n        jsr castRay\n        jsr pfT12              ; ray: hit + height + the stores\n        rts\n' : '        jmp castRay             ; (a tail call: the sweep reloads everything it reads)\n'}
-${SEAMLOG ? `; s2Clr: the seam error table back to adj 0 (u = 12). Clobbers A, X.
-s2Clr:  ldx #$3f
-        lda #$0c
-s2Cq:   sta s2Er,x
-        dex
-        bpl s2Cq
-        rts
-` : ''}; pvC63: signed A -> clamped to +-63, so the step's length doubled (pvR2) fits a byte
+; pvC63: signed A -> clamped to +-63, so the step's length doubled (pvR2) fits a byte
 pvC63:  cmp #$80
         bcs pc63n
         cmp #$40
@@ -14056,9 +14058,30 @@ subCvM: ldx spanL
         sec
         sbc colH,x              ; h_R - h_L
         bcc subCq               ; spanL is taller: it is the nearer wall
-        cmp #${hx(SEAMTIE)}
+${CORNERFO ? `        cmp #${hx(SEAMTIE)}
+        bcs subCr               ; spanR is taller by a margin, so it is the nearer wall
+        ; ---- too close to call by height: the wall FACING the ray is the one that gets the line ----
+        ; A convex corner's two columns are nearly as tall as each other (the corner is one point), so height says nothing -- and "a fixed side" put
+        ; the line on the LEFT one, the receding wall whenever the face-on wall was on the right (and the right-hand edge of a span was fine).
+        ; The wall whose plane is within 45 degrees of square-on to the VIEW is face-on: a y-plane when the view angle + 128 (quarter units, 1024 to the circle, 0 = along +x)
+        ; has bit 8 set, else an x-plane (s2Fo, once a frame). Checked against the colH slopes of 206 corners (build/_csvar.mjs): 199 agree; the ray's own angle at the corner, 92 -- it is the
+        ; view that makes a wall's columns level, not the ray. When the two faces are different axes, the face-on one gets the line; the same axis keeps the left.
+        ; No dithering: it turns over only when the view crosses 45 degrees to the wall.
+        ldy faceIdT,x           ; spanL's run: its axis is runPFT bit 6 (set: a y-plane)
+        lda runPFT,y
+        eor s2Fo                ; s2Fo = the axis face-on to the view, $40 (y) or 0 (x)
+        and #$40
+        beq subCq               ; spanL is the face-on one: it keeps the line
+        ldy spanR
+        lda faceIdT,y
+        tay
+        lda runPFT,y
+        eor s2Fo
+        and #$40
+        bne subCq               ; spanR is no more face-on than spanL (the same axis, neither square-on): keep spanL; else spanR is the one
+` : `        cmp #${hx(SEAMTIE)}
         bcc subCq               ; too close to call: take a fixed side rather than dither
-        ldx spanR               ; spanR is taller by a margin, so it is the nearer wall
+`}subCr:  ldx spanR               ; spanR is the nearer wall (taller by a margin, or the face-on one)
 subCq:  stx skH                 ; our column
         lda colH,x
         sta skL                 ; ...and our depth: bigger colH is nearer
@@ -15289,35 +15312,16 @@ ${SEAMLOG ? '' : `        sta ssW                 ; span width in columns
         ; one compare -- no arithmetic, and it lands BEFORE calcU and the divide, which is where
         ; the cost actually is. Keep the TALLER end: a span running away from you still has a
         ; near end worth marking, and only when BOTH ends are small is there nothing to see.
-${HFRAC ? `        ; (HFRAC: colH is FLOORED, the integer build's was rounded -- an end passes at SEAMFAR - 1 and half a pixel or more, colHF >= 4)
-        ldx spanR
-        lda colH,x
-        cmp #${hx(SEAMFAR)}
-        bcs ssTall
-        cmp #${hx(SEAMFAR - 1)}
-        bne ssFaL
-        lda colHF,x
-        cmp #$04
-        bcs ssTall
-ssFaL:  ldx spanL
-        lda colH,x
-        cmp #${hx(SEAMFAR)}
-        bcs ssTall
-        cmp #${hx(SEAMFAR - 1)}
-        bne ssDn                ; too far for a one-pixel line to read as panelling
-        lda colHF,x
-        cmp #$04
-        bcc ssDn
-ssTall: ldx spanR
-` : `        ldx spanL
+        ldx spanL
         lda colH,x
         ldx spanR
         cmp colH,x
         bcs ssTall
         lda colH,x
-ssTall: cmp #${hx(SEAMFAR)}
-        bcc ssDn                ; too far for a one-pixel line to read as panelling
-`}` : ''}
+ssTall: cmp #${hx(SEAMFAR - (HFRAC ? 1 : 0))}
+        bcc ssDn                ; too far for a one-pixel line to read as panelling (HFRAC: colH is FLOORED, the integer build's was rounded: one row less lets through
+                                ;   the spans whose height rounds to SEAMFAR, and the line's own test below, which does look at colHF, is the exact one)
+` : ''}
 ${SEAMCNT ? `        inc ssNear\n        bne ssNearX\n        inc ssNear+1\nssNearX:\n` : ''}        ; Cheap reject FIRST. idT already holds the hit cell at both ends, and the cell
         ; coordinate along the face is the whole question: same cell, no boundary. 65% of
         ; spans stop on this test, which is exactly why u is derived here instead of in
@@ -17436,10 +17440,16 @@ smC:    clc                     ; the low add carried: 1 more into the high byte
         sbc f0LoT,x
         sta s1
         lda #$01
-        adc f0HiT,y             ; the tail of smS3, again here: a branch back to it crossed into the run before, and the hot-loop pad between the two
-        sbc f0HiT,x             ;   (build/_pd.mjs: 155 bytes) pushed that out of range, grew this run by 3 and overlapped the next, in the music build
-        rts
+        bne smS3                ; always
 
+${SEAMLOG ? `; s2Clr: the seam error table back to adj 0 (u = 12). Clobbers A, X.
+s2Clr:  ldx #$3f
+        lda #$0c
+s2Cq:   sta s2Er,x
+        dex
+        bpl s2Cq
+        rts
+` : ''}
 ; ---- raster IRQ: count video frames ----
 ; Two raster IRQs per frame implement the mirror trick. Charset B is charset A with every
 ; glyph's 8 bytes reversed, so below the split the SAME char code renders upside down --
@@ -25650,6 +25660,7 @@ s2Nc:   !byte 0
 s2Hb:   !byte 0                 ; the hash's base for this span, the hash of this boundary and what is carried
 s2Hx:   !byte 0
 s2Ea:   !byte 0
+s2Fo:   !byte 0                 ; the axis face-on to the view, once a frame (CORNERFO)
 s2Cl:   !byte 0                 ; set once the table was cleared for a still view, until the view moves
 s2K6:   !byte ${S2K6.join(',')}
 ` : ''}        * = ${hx16(ORB_VART)}
