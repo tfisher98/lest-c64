@@ -48,6 +48,11 @@ if (process.env.SYM) {   // twins: every strafe path also run the OTHER way from
   for (const p of PATHS.slice()) { if (p.move === 'fwd') continue; const q = { ...p, move: p.move === 'left' ? 'right' : 'left', turn: -p.turn };
     if (clearPath(p) && clearPath(q)) { out.push(p, q); } }
   PATHS.splice(0, PATHS.length, ...out); console.log('twinned strafe paths:', out.length, '(', out.filter(p => p.move === 'left').length, 'left,', out.filter(p => p.move === 'right').length, 'right )'); }
+if (process.env.JIT) {   // JIT=seed: shift every start by up to JITR (default 1/8) of a cell in x and y (seeded; kept only if the path stays 0.3 clear of walls), to re-randomize which distances the lookups meet
+  let s = (+process.env.JIT * 2654435761 + 12345) >>> 0; const rn = () => (s = (s * 1103515245 + 12345) >>> 0) / 2 ** 32, R = +(process.env.JITR ?? 0.125);
+  const okp = p => { const L = levels[p.id] ??= M.loadLevel(p.id); return synth(p).every(q => { const x = q.px16 / 256, y = q.py16 / 256; for (const dx of [-.3, 0, .3]) for (const dy of [-.3, 0, .3]) if (L.wall(Math.floor(x + dx), Math.floor(y + dy))) return false; return true; }); };
+  let moved = 0; for (let i = 0; i < PATHS.length; i++) { const p = PATHS[i]; for (let k = 0; k < 20; k++) { const q = { ...p, x: p.x + (rn() * 2 - 1) * R, y: p.y + (rn() * 2 - 1) * R }; if (okp(q)) { PATHS[i] = q; moved++; break; } } }
+  console.log('JIT seed ' + process.env.JIT + ': ' + moved + '/' + PATHS.length + ' starts shifted by up to ' + R + ' cell'); }
 const cache = PATHS.map(p => castFrames(p, synth(p)));
 
 // the wall's vanishing column (float): the ray parallel to the wall. Walls on sides 0,1 run along y (angle 256 mod 512), sides 2,3 along x.
@@ -147,7 +152,7 @@ const run = (name, fill) => { if (process.env.TOP && name.startsWith(process.env
   if (process.env.MIR) console.log(`      original  walk ${mm("fwd", false)} left ${mm("left", false)} right ${mm("right", false)}   | mirrored  walk ${mm("fwd", true)} left ${mm("left", true)} right ${mm("right", true)}`);
   return tot; };
 if (process.env.SEQ) { const [pi,c,k0,k1]=process.env.SEQ.split(",").map(Number); const fr=cache[pi]; for (let k=k0;k<k1;k++){ const f=fr[k], L=lookAsb(f.d[c],c), P=lookPerf(f.d[c],c), run=f.runs.find(r=>r[0]<=c&&c<=r[1]); console.log("f",k,"d",f.d[c],"asb px",L.px,"a",L.a,"perf",P.px,P.a,"exact",f.ex[c].toFixed(2),"run",run.join("-"),"main",M.heightNew(f.d[c],c)); } process.exit(0); }
-if (process.env.STAT) { let spans=0, cols=0, tot=0, hist={}; for (const fr of cache) for (const f of fr) for (const [a,b] of f.runs) { tot++; const W=b-a; if (W<2) continue; spans++; cols+=W-1; const k=W<4?"2-3":W<8?"4-7":W<16?"8-15":W<32?"16-31":"32+"; hist[k]=(hist[k]??0)+1; } console.log("run entries",tot,"spans W>=2:",spans,"mean interior columns",(cols/spans).toFixed(2),JSON.stringify(hist)); process.exit(0); }
+if (process.env.STAT) { let spans=0, cols=0, tot=0, hist={}; { let nf = 0; for (const fr of cache) nf += fr.length; console.log("frames", nf); } for (const fr of cache) for (const f of fr) for (const [a,b] of f.runs) { tot++; const W=b-a; if (W<2) continue; spans++; cols+=W-1; const k=W<4?"2-3":W<8?"4-7":W<16?"8-15":W<32?"16-31":"32+"; hist[k]=(hist[k]??0)+1; } console.log("run entries",tot,"spans W>=2:",spans,"mean interior columns",(cols/spans).toFixed(2),JSON.stringify(hist)); process.exit(0); }
 if (process.env.SCAN) { for (const c of [0,2,4,40,80]) { let prev=null, bad=[], first=null; for (let d=256; d<24*256; d++) { const L=lookAsb(d,c), V=4*L.px+L.a; if (prev!==null && V>prev) bad.push([d,prev,V]); prev=V; } console.log("col",c,"non-monotonic (V rises with d):",bad.length, bad.slice(0,8).map(b=>b.join(":")).join(" ")); } process.exit(0); }
 if (process.env.PERF) globalThis.LK = lookPerf;
 if (process.env.HEAT) { await import('./heat.mjs').then(m => m.heat({ cache, PATHS, fillMain, mk: () => ({
@@ -159,6 +164,109 @@ if (process.env.HEAT) { await import('./heat.mjs').then(m => m.heat({ cache, PAT
 if (process.env.HLOOKS) { const { LOOKS, accuracy } = await import('./hlooks.mjs'); globalThis.DXMAX = 255;
   for (const [nm, look] of Object.entries(LOOKS)) { const a = accuracy(look); console.log('-- ' + nm + ': mean|err| ' + a.mean.toFixed(3) + ' rms ' + a.rms.toFixed(3) + ' worst ' + a.worst.toFixed(2) + ' (over .5px ' + (100 * a.over).toFixed(1) + '%)'); run('   asm vp, geo: ' + nm, fillAsmVP(look, true, false, 0, false, true)); }
   process.exit(0); }
+if (process.env.E8) {   // the as-built vp span, generalized to S = 4 or 8 slots (quarter / eighth bits), with the n+1 pattern ideal (floor) or nested (bit reversal: the patches then nest, f slots = the first f of the order)
+  const NEST = { 4: [4, 2, 3, 1], 8: [8, 4, 2, 6, 1, 5, 3, 7] };
+  const look8 = S => (d, c) => { const e = 2816 * 8 / (d * hCos[c]); const V = Math.max(S, Math.min(S * 254, Math.round(S * e))) + S / 2; return { px: Math.floor(V / S), a: V % S }; };
+  const bresS = (S, pat) => (P0, a, dx, N, m, adj = 0) => {
+    const n = Math.floor(N / S), f = N - n * S, q = Math.floor(a * dx / S);
+    let err = dx - 1 - q, y = 0, k = (S - 1) - ((m - 1) % S); const imm = Array(S).fill(n);
+    if (pat === 'nest') for (let i = 0; i < f; i++) imm[NEST[S][i] - 1]++; else for (let j = 1; j <= S; j++) if (Math.floor(j * f / S) > Math.floor((j - 1) * f / S)) imm[j - 1]++;
+    const out = []; for (let i = 0; i < m; i++) { err += imm[k]; while (err >= dx) { err -= dx; y++; } out.push(P0 - y); k = (k + 1) % S; } return out; };
+  const fillS = (S, pat, lk) => { const look = lk ?? look8(S), br = bresS(S, pat); return (f, a, b, sd, h) => {
+    const A = look(f.d[a], a), B = look(f.d[b], b); h[a] = A.px; h[b] = B.px; const W = b - a; if (W < 2) return;
+    const VA = S * A.px + A.a, VB = S * B.px + B.a, th = thOf(f.paq, sd), H0 = S / 2;
+    const vb = th >= -128 && th <= 127 ? Math.max(1, Math.min(255, Math.round(CTR + Math.tan(th / 1024 * 2 * Math.PI) / TANHALF * CTR) + 48)) : 0, vp = vb - 48;
+    const right = vb && vp > b ? true : vb && vp < a ? false : VA >= VB;
+    if (right) { if (vb && vp >= 0 && vp - a > W) { const o = br(A.px, A.a, vp - a, VA - H0, W); for (let i = 0; i < W; i++) h[a + 1 + i] = o[i]; return; }
+      const o = br(A.px, A.a, W, Math.abs(VA - VB), W - 1); for (let i = 0; i < W - 1; i++) h[a + 1 + i] = o[i];
+    } else { if (vb && b - vp > W) { const o = br(B.px, B.a, b - vp, VB - H0, W); for (let i = 0; i < W; i++) h[b - 1 - i] = o[i]; return; }
+      const o = br(B.px, B.a, W, VB - VA, W - 1); for (let i = 0; i < W - 1; i++) h[b - 1 - i] = o[i]; } }; };
+  if (process.env.E8ONLY) { const MB = await import('./e8model-b.mjs'), MN = await import('./e8model.mjs');
+    for (const off of (process.env.OFFS ?? '0').split(',').map(Number)) { const XB = MB.hfxBuild(off), XN = MN.hfxBuild(off);
+      for (const bl of [0, 4, 8, 99]) { process.env.BLIM = bl; run('E8 bit up to ' + (bl ? bl + ' cells' : 'none') + ', HFOFF ' + off, fillS(8, 'nest', (d, c) => { const r = MB.hfxLook(XB, d, c); return { px: r.px, a: r.a }; })); } }
+    process.exit(0); }
+  run('EXACT heights (the floor)', (f, a, b, sd, h) => { for (let i = a; i <= b; i++) h[i] = Math.round(f.ex[i]); });
+  for (const [S, pat] of [[4, 'ideal'], [4, 'nest'], [8, 'ideal'], [8, 'nest']]) run('asm vp span, perfect lookup, ' + S + ' slots, ' + pat, fillS(S, pat));
+  { const HX = await import('./hxtest.mjs'); const X4 = HX.hfxBuild(), X8 = HX.hfx8Build({ delta: +(process.env.D8 ?? -0.5), tc: +(process.env.TC8 ?? .3) });
+    const l4 = (d, c) => HX.hfxLook(X4, d, c), l8 = (d, c) => HX.hfx8Look(X8, d, c);
+    run('asm vp span, as-built 2-bit lookup, 4 slots', fillS(4, 'nest', (d, c) => { const r = l4(d, c); return { px: r.px, a: r.a }; }));
+    run('asm vp span, 3-bit lookup (model), 8 slots', fillS(8, 'nest', l8)); }
+  if (process.env.E8B) { const MB = await import('./e8model-b.mjs'), MN = await import('./e8model.mjs');
+    for (const off of [-1, 0, 1]) { const XB = MB.hfxBuild(off), XN = MN.hfxBuild(off);
+      run('E8 9th bit kept,    HFOFF ' + off, fillS(8, 'nest', (d, c) => { const r = MB.hfxLook(XB, d, c); return { px: r.px, a: r.a }; }));
+      run('E8 9th bit dropped, HFOFF ' + off, fillS(8, 'nest', (d, c) => { const r = MN.hfxLook(XN, d, c); return { px: r.px, a: r.a }; })); } }
+  { const cosMax = Math.max(...hCos.map(v => Math.round(256 * Math.log2(1 / v)))), Cst = -1536;
+    const mk = (tRound, cRound, delta) => (d, c) => { const H = d >> 8, Lo = d & 255; let base, ix, pos;
+      if (H === 0) { if (Lo >= 128) { base = 32; ix = (Lo << 1) & 255; } else { base = 0; ix = Lo >= 64 ? (Lo << 2) & 255 : 0; } } else { const ixb = H < 2 ? 0 : H < 4 ? (H & 1) << 7 : H < 8 ? (H & 3) << 6 : H < 16 ? (H & 7) << 5 : (H & 15) << 4; ix = (Lo >> (nSHIFT(H) - 3)) | ixb; base = H < 1 ? 0 : 32 * (H < 2 ? 8 : H < 4 ? 9 : H < 8 ? 10 : H < 16 ? 11 : 12) - 192; }
+      const tf = 256 * Math.log2(1 + (ix + .3) / 256), cf = cosMax - 256 * Math.log2(1 / hCos[c]);
+      const G = (tRound ? Math.min(255, Math.round(tf)) : tf) + (cRound ? Math.round(cf) : cf);
+      const h = 22528 * 2 ** (-(8 * base + G - cosMax - Cst + delta) / 256); const V = Math.max(8, Math.min(8 * 254, Math.round(8 * h))) + 4; return { px: Math.floor(V / 8), a: V % 8 }; };
+    const mkB = (TB, IXB) => (d, c) => { const H = d >> 8, Lo = d & 255; let base, pos, u;
+      if (H === 0) { if (Lo >= 128) { base = 32; u = (Lo - 128) / 128; } else if (Lo >= 64) { base = 0; u = (Lo - 64) / 64; } else { base = 0; u = 0; } }
+      else { const sh = nSHIFT(H) - 3 - (IXB - 8); const posv = (d >> Math.max(0, nSHIFT(H) - 3 - (IXB - 8))) ; const bitsAbove = Math.floor(Math.log2(d)); u = (d - (1 << bitsAbove)) / (1 << bitsAbove); u = Math.floor(u * 2 ** IXB) / 2 ** IXB; base = 32 * (bitsAbove - 11 + 5) - 192 + 0; base = 32 * (H < 2 ? 8 : H < 4 ? 9 : H < 8 ? 10 : H < 16 ? 11 : 12) - 192; }
+      const sc = 2 ** (TB - 8), tf = 256 * Math.log2(1 + u + .5 / 2 ** IXB), cf = cosMax - 256 * Math.log2(1 / hCos[c]);
+      const G = Math.round(tf * sc) / sc + Math.round(cf * sc) / sc;
+      const h = 22528 * 2 ** (-(8 * base + G - cosMax - Cst) / 256); const V = Math.max(8, Math.min(8 * 254, Math.round(8 * h))) + 4; return { px: Math.floor(V / 8), a: V % 8 }; };
+    for (const [TB, IXB] of [[8, 8], [9, 8], [10, 8], [12, 8], [10, 9], [10, 10], [12, 12]]) run('asm 8 slots, log ' + TB + ' bits / octave-position ' + IXB + ' bits (exact exp)', fillS(8, 'nest', mkB(TB, IXB)));
+    // log1pmx: log2 d = e + u + f(u), f = log2(1+u) - u in 0..0.0861: u exact to UB bits, f from a byte table indexed by the top 8 bits, stored at 1/FQ octave; cos at 1/FQ too
+    const mkF = (UB, FQ) => (d, c) => { const H = d >> 8, Lo = d & 255; let base, u;
+      if (H === 0) { if (Lo >= 128) { base = 32; u = (Lo - 128) / 128; } else if (Lo >= 64) { base = 0; u = (Lo - 64) / 64; } else { base = 0; u = 0; } }
+      else { const bitsAbove = Math.floor(Math.log2(d)); u = (d - (1 << bitsAbove)) / (1 << bitsAbove); base = 32 * (H < 2 ? 8 : H < 4 ? 9 : H < 8 ? 10 : H < 16 ? 11 : 12) - 192; }
+      const uq = (Math.floor(u * 2 ** UB) + .5) / 2 ** UB, i8 = Math.floor(u * 256), uc = (i8 + .5) / 256;
+      const fq = Math.round((Math.log2(1 + uc) - uc) * FQ) / FQ, cf = Math.round((cosMax - 256 * Math.log2(1 / hCos[c])) / 256 * FQ) / FQ * 256;   // cosC in octaves, quantized
+      const G = 256 * (uq + fq) + cf;
+      const h = 22528 * 2 ** (-(8 * base + G - cosMax - Cst) / 256); const V = Math.max(8, Math.min(8 * 254, Math.round(8 * h))) + 4; return { px: Math.floor(V / 8), a: V % 8 }; };
+    for (const [UB, FQ] of [[8, 2048], [9, 2048], [10, 2048], [9, 1024], [9, 4096], [12, 2048]]) run('asm 8 slots, log1pmx: u ' + UB + ' bits, f/cos at 1/' + FQ + ' octave (exact exp)', fillS(8, 'nest', mkF(UB, FQ)));
+    // the exp stage after the log1pmx chain (u 9 bits, f and cos at 1/2048 oct): K2048 = k * 64 + frac6, k = a byte (32 steps / octave), the tables E8 (eighths of a pixel, rounded) and dI
+    const E8c = [...Array(300)].map((_, k) => Math.round(8 * Math.max(1, Math.min(254, 22528 * 2 ** (-(8 * k - cosMax - Cst) / 256)))));
+    const mkX = (mode) => (d, c) => { const H = d >> 8, Lo = d & 255; let base, u;
+      if (H === 0) { if (Lo >= 128) { base = 32; u = (Lo - 128) / 128; } else if (Lo >= 64) { base = 0; u = (Lo - 64) / 64; } else { base = 0; u = 0; } }
+      else { const ba = Math.floor(Math.log2(d)); u = (d - (1 << ba)) / (1 << ba); base = 32 * (H < 2 ? 8 : H < 4 ? 9 : H < 8 ? 10 : H < 16 ? 11 : 12) - 192; }
+      const uq = (Math.floor(u * 512) + .5) / 512, i8 = Math.floor(u * 256), uc = (i8 + .5) / 256;
+      const f2048 = Math.round((Math.log2(1 + uc) - uc) * 2048), c2048 = Math.round((cosMax - 256 * Math.log2(1 / hCos[c])) / 256 * 2048);
+      const K2048 = Math.round(8 * 8 * base + 8 * 256 * uq) + f2048 + c2048;   // 1/2048 octave from the origin
+      const k = Math.max(0, Math.min(255, K2048 >> 6)), fr = K2048 & 63, dI = E8c[k] - E8c[k + 1];
+      let V;
+      if (mode === 'exact') V = 8 * 22528 * 2 ** (-(K2048 / 8 - cosMax - Cst) / 256);
+      else if (mode === 'chord3') V = E8c[k] - Math.round(dI * (fr >> 3) / 8);                       // only 3 bits of the fraction (as now)
+      else if (mode === 'chord6') V = E8c[k] - Math.round(dI * fr / 64);                           // exact chord, 6 bits
+      else if (mode === 'chord5') V = E8c[k] - Math.round(dI * (fr >> 1) / 32);
+      else if (mode === 'chord4') V = E8c[k] - Math.round(dI * (fr >> 2) / 16);
+      else if (mode === 'chord4c') V = E8c[k] - Math.round(Math.min(31, dI) * ((fr >> 2) + .5) / 16);        // q4 at the bin centre, dI clamped to 31 (a 5-bit table row)
+      else if (mode === 'chord5c') V = E8c[k] - Math.round(Math.min(31, dI) * ((fr >> 1) + .5) / 32);
+      else if (mode === 'chord6c') V = E8c[k] - Math.round(Math.min(31, dI) * (fr + .5) / 64);
+      else if (mode === 'q3+res') V = E8c[k] - Math.round(dI * (fr >> 3) / 8) - Math.round(dI * (fr & 7) / 64);   // dq table + residual product
+      else if (mode === 'q3+res2') V = E8c[k] - Math.round(dI * (fr >> 3) / 8) - Math.round((dI >> 2) * (fr & 7) / 16);   // residual with dI>>2
+      else if (mode === 'q3+res3') V = E8c[k] - Math.round(dI * (fr >> 3) / 8) - (((dI >> 3) * (fr & 7)) >> 3);           // residual: (dI>>3)*xl >> 3
+      else if (mode === 'q3+res4') V = E8c[k] - Math.round(dI * (fr >> 3) / 8) - (fr & 4 ? dI >> 4 : 0) - (fr & 2 ? dI >> 5 : 0);   // residual: shifts
+      V = Math.max(8, Math.min(8 * 254, Math.round(V))) + 4; return { px: Math.floor(V / 8), a: V % 8 }; };
+    // the 12-bit chain: Z = 512 * octave offset + u9 + f + cos, all at 1/FQ octave (FQ = 512: k = Z >> 4 and q = Z & 15 directly), chord with q4
+    const mkZ = (FQ, UB, OFF = 0) => (d, c) => { const H = d >> 8, Lo = d & 255; let base, u;
+      if (H === 0) { if (Lo >= 128) { base = 32; u = (Lo - 128) / 128; } else if (Lo >= 64) { base = 0; u = (Lo - 64) / 64; } else { base = 0; u = 0; } }
+      else { const ba = Math.floor(Math.log2(d)); u = (d - (1 << ba)) / (1 << ba); base = 32 * (H < 2 ? 8 : H < 4 ? 9 : H < 8 ? 10 : H < 16 ? 11 : 12) - 192; }
+      const uq = Math.floor(u * 2 ** UB) / 2 ** UB * FQ + .5 * FQ / 2 ** UB, i8 = Math.floor(u * 256), uc = (i8 + .5) / 256;
+      const fz = Math.round((Math.log2(1 + uc) - uc) * FQ), cz = Math.round((cosMax - 256 * Math.log2(1 / hCos[c])) / 256 * FQ);
+      const Z = Math.round(FQ / 32 * base) + Math.round(uq) + fz + cz + OFF;
+      const kk = FQ / 32, k = Math.max(0, Math.min(255, Math.floor(Z / kk))), q4 = Math.floor((Z % kk) * 16 / kk), dI = E8c[k] - E8c[k + 1];
+      let V = E8c[k] - Math.round(dI * q4 / 16); V = Math.max(8, Math.min(8 * 254, Math.round(V))) + 4; return { px: Math.floor(V / 8), a: V % 8 }; };
+    console.log('cosMax (1/256 oct)', cosMax, ' f max (1/512)', Math.max(...[...Array(256)].map((_, i) => Math.round((Math.log2(1 + (i + .5) / 256) - (i + .5) / 256) * 512))), ' cosC max at 1/512', Math.max(...hCos.map(v => Math.round((cosMax - 256 * Math.log2(1 / v)) / 256 * 512))));
+    for (const [FQ, UB, OFF] of [[512, 9, -2], [512, 9, -1], [512, 9, 1], [512, 9, 2], [1024, 9, -2], [1024, 9, 2]]) run('asm 8 slots, 12-bit chain at 1/' + FQ + ' octave, u ' + UB + ' bits, offset ' + OFF + ', chord q4', fillS(8, 'nest', mkZ(FQ, UB, OFF)));
+    for (const m of ['chord6', 'chord6c', 'chord5', 'chord5c', 'chord4', 'chord4c', 'chord3'].slice(0, 0)) run('asm 8 slots, log1pmx u9 f/cos 1/2048, exp: ' + m, fillS(8, 'nest', mkX(m)));
+    for (const [nm, a, b2] of [['float T, float cos', 0, 0], ['rounded T, float cos', 1, 0], ['float T, rounded cos', 0, 1], ['rounded T, rounded cos (exact exp)', 1, 1]]) run('asm 8 slots, ' + nm, fillS(8, 'nest', mk(a, b2, 0))); }
+  process.exit(0);
+}
+if (process.env.EIGHTH) {   // bound: does 3-bit (eighth pixel) height precision help the returns, beyond 2-bit? ideal lines, only the end precision varies
+  const hq = B => (d, c) => { const e = 2816 * 8 / (d * hCos[c]); return B ? Math.max(1, Math.min(254.75, Math.round(B * e) / B)) : e; };
+  const endsB = H => (f, a, b, sd, h) => { const hA = H(f.d[a], a), hB = H(f.d[b], b); for (let i = a; i <= b; i++) h[i] = b === a ? Math.round(hA) : Math.round(hA + (hB - hA) * (i - a) / (b - a)); };
+  const vpB = H => (f, a, b, sd, h) => { const hA = H(f.d[a], a), hB = H(f.d[b], b); const v = vpCol(f.paq, sd);
+    const hiEnd = hA >= hB ? a : b, loEnd = hiEnd === a ? b : a, hE = Math.max(hA, hB), hLo = Math.min(hA, hB);
+    const ok = b - a >= 2 && (v - hiEnd) * (loEnd - hiEnd) > 0 && Math.abs(v - hiEnd) > Math.abs(loEnd - hiEnd) && Math.abs(v - hiEnd) <= 255;
+    if (ok) { for (let i = a; i <= b; i++) h[i] = Math.round(hE * (v - i) / (v - hiEnd)); h[hiEnd] = Math.round(hE); h[loEnd] = Math.round(hLo); }
+    else for (let i = a; i <= b; i++) h[i] = b === a ? Math.round(hA) : Math.round(hA + (hB - hA) * (i - a) / (b - a)); };
+  run('EXACT heights (the floor)', (f, a, b, sd, h) => { for (let i = a; i <= b; i++) h[i] = Math.round(f.ex[i]); });
+  for (const [nm, B] of [['whole pixel', 1], ['1/2', 2], ['1/4 (2 bits)', 4], ['1/8 (3 bits)', 8], ['1/16 (4 bits)', 16], ['exact ends', 0]]) { run('ends line, end heights at ' + nm, endsB(hq(B))); run('vp line,   end heights at ' + nm, vpB(hq(B))); }
+  process.exit(0);
+}
 run('upstream main (whole pixel)', fillMain);
 run('EXACT heights (the floor)', (f, a, b, sd, h) => { for (let i = a; i <= b; i++) h[i] = Math.round(f.ex[i]); });
 for (const [ln, look] of [['perfect-quarter lookup', lookPerf], ['as-built lookup', lookAsb]]) {

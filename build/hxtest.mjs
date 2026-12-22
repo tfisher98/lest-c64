@@ -27,7 +27,7 @@ export const hfxLook = (X, d, c) => {
   const G = X.fy[ix] + X.cof8[c], k = base + (G >> 3), q = G & 7;
   const A = X.eLo[k] + X.dq[X.dI8[k] + q]; return { k, px: X.eHi[k] + (A >> 2), a: A & 3 };
 };
-if (process.argv[1].endsWith('hxtest.mjs')) {
+if (process.argv[1]?.endsWith('hxtest.mjs')) {
   const [dump, symf, Ns] = process.argv.slice(2);
   const S = JSON.parse(readFileSync(symf, 'utf8')), mem = new Uint8Array(readFileSync(dump)), X = hfxBuild();
   let seed = 4242; const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; };
@@ -42,3 +42,26 @@ if (process.argv[1].endsWith('hxtest.mjs')) {
   }
   console.log('lookups', N, 'differing from the model', bad);
 }
+
+// ---- 3-bit (eighth pixel) variant: E8 tables, a = 0..7 (hfx8Build/hfx8Look), with T8's resolution as a parameter for the experiments ----
+export const hfx8Build = (o = {}) => {
+  const delta = o.delta ?? -0.5, tc = o.tc ?? .3, TB = o.TB ?? 8;            // TB: bits of the log table's output per octave (8 = 1/256 octave)
+  const cosMax = Math.max(...hCos.map(v => Math.round(256 * Math.log2(1 / v))));
+  const cos8 = hCos.map(v => Math.round(256 * Math.log2(1 / v))), cosC = cos8.map(v => cosMax - v);
+  const T8 = [...Array(256)].map((_, i) => Math.min(255, Math.round(256 * Math.log2(1 + (i + tc) / 256))));
+  const Cst = -1536;
+  const oct = [...Array(24)].map((_, H) => H < 1 ? 0 : 32 * (H < 2 ? 8 : H < 4 ? 9 : H < 8 ? 10 : H < 16 ? 11 : 12) - 192);
+  const ixb = [...Array(24)].map((_, H) => H < 2 ? 0 : H < 4 ? (H & 1) << 7 : H < 8 ? (H & 3) << 6 : H < 16 ? (H & 7) << 5 : (H & 15) << 4);
+  const E8 = [...Array(260)].map((_, k) => Math.round(8 * Math.max(1, Math.min(254, 22528 * 2 ** (-(8 * k - cosMax - Cst + delta) / 256)))));
+  const dI = [...Array(256)].map((_, k) => Math.min(31, E8[k] - E8[k + 1]));
+  const BIAS = o.bias ?? 36;
+  const dq = [...Array(256)].map((_, i) => Math.max(0, BIAS - Math.round((i >> 3) * (i & 7) / 8)));
+  return { fy: T8, cof8: cosC, cos8S: cos8.map(v => Math.round(v / 8)), oct, ixb, eHi: E8.slice(0, 256).map(v => Math.max(0, (v >> 3) - 4)), eLo: E8.slice(0, 256).map(v => v & 7), dI8: dI.map(d => d * 8), dq, BIAS };
+};
+export const hfx8Look = (X, d, c) => {
+  const H = d >> 8, Lo = d & 255; let base, ix;
+  if (H === 0) { if (Lo >= 128) { base = 32; ix = (Lo << 1) & 255; } else { base = 0; ix = Lo >= 64 ? (Lo << 2) & 255 : 0; } }
+  else { ix = (Lo >> (nSHIFT(H) - 3)) | X.ixb[H]; base = X.oct[H]; }
+  const G = X.fy[ix] + X.cof8[c], k = base + (G >> 3), q = G & 7;
+  const A = X.eLo[k] + X.dq[X.dI8[k] + q]; return { k, px: X.eHi[k] + (A >> 3), a: A & 7 };
+};

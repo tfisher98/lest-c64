@@ -1,0 +1,87 @@
+;@@HFXHZ-BEGIN
+        ; ---- E8 (see e8model.mjs): the 3-bit lookup. Z = 16 base + 2 ix + f[ix] + cosC[c] in 1/512 octave; k = Z >> 4, q = Z & 15 ----
+        ; ix = the distance's top 8 bits below its leading one (the zone's bits | remL >> (s - 3)). The bit below it moved the worst error by nothing
+        ; (build/_nob.mjs) and is dropped, except at remH 2-7, the zones with one that is worth it (hf2/hf1, below: it adds the bit to S; simulated over 40 jittered start sets: 8 cells -242 returns, 4 cells -183, more cells nothing). The low nibble of 2 ix is
+        ; (ix & 7) * 2, and S = that + f[ix] + cosC[c] <= 189 is ONE byte.
+        ldx remH
+        lda remL
+        cpx #1
+        bcc hfFc                ; remH 0: the first cell, below
+        beq hfIx                ; remH 1: [1, 2) cells: ix = remL
+        cpx #4
+        bcc hf1                 ; remH 2-3: 1
+        cpx #8
+        bcc hf2                 ; remH 4-7: 2
+        cpx #16
+        bcc hf3                 ; remH 8-15: 3
+        lsr                     ; remH 16-23: 4
+hf3:    lsr
+        lsr
+        lsr
+        ora hxIxBT,x            ; + the zone's bits above the kept ones: ix
+hfIx:   tay                     ; Y = ix
+        lsr
+        lsr
+        lsr                     ; ix >> 3: the position's own steps; C = bit 2 of ix (hLfyT takes it back)
+        ora hxOctT,x            ; + the zone's octave, its base k in steps (a multiple of 32: no bit in common)
+        sta hfB
+        lda hLfyT,y             ; f[ix] = log2(1 + u) - u, in 1/512 octave (<= 44), + 2 (ix & 7) (u's low bits), - bit 2 of ix (the carry's)
+        ldy col
+        adc hCofT8,y            ; + the column's cos, offset to >= 0 (<= 130), + that carry: S, a byte (<= 188: no carry)
+hfS:    tax                     ; X = S
+        lsr
+        lsr
+        lsr
+        lsr                     ; S >> 4: the whole steps it adds
+        clc
+        adc hfB                 ; k
+        sta rcpT,y              ; parked for pivOne (cos in it: the pivot takes it out, once a boundary)
+        tay                     ; Y = k from here (X is S, then the dq table's index)
+        txa
+        and #$0f                ; q: how far into the step, in sixteenths
+        ora hDI16T,y            ; + 16 * (dI & 15), dI = the step's drop in eighth pixels (<= 31): the dq table's row
+        tax
+        lda hLoT,y              ; E8[k] & 7, and bit 7 set below K16: dI >= 16, the table's second page
+        bmi hfDB
+        adc hDqT,x              ; (C is clear) the eighth pixels: E8[k] - dI q / 16, rounded (+4) and biased: <= 43
+hfTl:   tax
+        lda hS3T,x              ; >> 3
+        adc hHiT,y
+        ldy col
+        sta colH,y
+        txa
+        and #$07
+        sta colHF,y             ; the eighth pixel below colH
+        rts
+hfDB:   and #$07
+        adc hDqT+256,x          ; (C is clear)
+        bcc hfTl                ; always (no carry: it is at most 7 + 36)
+hf2:    lsr                     ; remH 4-7: ix = remL >> 2 (the second shift of hf1, C = the bit below it)
+hf1:    lsr                     ; remH 2-3: ix = remL >> 1, C = the bit below it
+        ora hxIxBT,x
+        bcs hfIxB
+        bcc hfIx                ; always
+hfIxB:  tay                     ; the same as hfIx, with that bit added to S
+        lsr
+        lsr
+        lsr
+        ora hxOctT,x
+        sta hfB
+        lda hLfyT,y
+        ldy col
+        adc hCofT8,y
+        adc #$01                ; (C is clear: S <= 189)
+        bcc hfS                 ; always
+hfFc:   cmp #$80                ; the first cell: remL
+        bcc hfFd
+        asl                     ; remL >= 128: octave 7, ix = 2 (remL - 128)
+        ldx #$18                ; the extra zone 24: its base, 32 steps
+        bcs hfIx                ; always
+hfFd:   cmp #$40
+        bcc hfFs
+        asl
+        asl                     ; remL 64-127: octave 6, ix = 4 (remL - 64), base 0 (X = 0)
+        bcs hfIx                ; always
+hfFs:   lda #$00                ; remL < 64: saturated
+        beq hfIx                ; always
+;@@HFXHZ-END

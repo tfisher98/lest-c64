@@ -1236,38 +1236,36 @@ const hfLinSigned = L => { let s = 0, n = 0;
     if (d < 256 || d >= 24 * 256) continue; const r = L.look(d, c); if (r.err) continue;
     s += (4 * r.px + r.a - 2) / 4 - 2816 * 8 / (d * hCos[c]); n++; }
   return s / n; };
-// ---- HFRAC=4 (2026-12-21): the exact fold ----
-// HFRAC=2's row y and the three bits m below it: K = LF[y] + m + cof8[c], m weighing one eighth where the log's own slope across a row is
-// 0.9..1.8 of them -- that, not the exp table, is most of the error (build/hlooks.mjs: exact fold 7766 returns, as built 9412, perfect 7386).
-// Here the distance's position in its octave is a byte, ix = the zone's bits | remL >> (s - 3) (the same shifts), and the log comes from a table:
-//   K8 = 256 e + T8[ix] + cosC[c] + Cst     eighths of a step, 32 steps an octave: an octave is exactly a byte (T8 = 256 log2(1 + u), u = (ix + .3) / 256)
-//   cosC = cosMax - 256 log2(1 / cos c): the column's cos, offset to be >= 0 (the 9th bit of T8 + cosC is the carry: ror brings it in)
-//   k = base + (G >> 3), q = G & 7, G = T8 + cosC; base = (256 e + Cst) / 8 = 32 e - 192, by zone (hxOctT) -- there is no row any more
-// then HFRAC=2's back end (E4[k], DI[k] and the dq table). The first cell (remH 0, d < 256) is two octaves: remL >= 128 is octave 7 (ix = 2 (remL - 128)),
-// 64..127 octave 6 (ix = 4 (remL - 64)), below that saturated (ix = 0, base 0). (T8 takes the position at .3 of its bin and the exp's origin is half an
-// eighth over: the pair that minimises the mean |error| at zero bias, build/_scan.mjs.)
-// castRay parks k (cos in it) for the pivot, which takes the cos out again where it picks a boundary's nearer side (hCos8S = cos8 / 8).
-const hfxBuild = () => {
+// ---- HFRAC=4 + E8 (2026-12-22): the 3-bit lookup (build/e8model.mjs is the one source of this block) ----
+// Z = 16 base + u9 + f[ix] + cosC[c], in 1/512 octave: u9 is the distance's own 9 bits below its leading one (exact: no table), f = log2(1+u) - u is a byte
+// (it never exceeds 44), cosC the column's cos. All three add in ONE byte after the position's top 5 bits are split off: S = (u9 & 15) + f + cosC <= 189.
+// k = base + (ix >> 3) + (S >> 4) is the step (32 an octave), q = S & 15 how far into it; the height is E8[k] - round(dI[k] q / 16) in eighth pixels.
+const HFOFF = +(process.env.HFOFF ?? 0);              // the build's offset of cosC, in 1/512 octave: where the signed error is nearest 0 (build/e8acc.mjs)
+const hfxBuild = (off = HFOFF) => {
   const S = 32, cosMax = Math.max(...hCos.map(v => Math.round(256 * Math.log2(1 / v))));
   const cos8 = hCos.map(v => Math.round(256 * Math.log2(1 / v)));
-  const cosC = cos8.map(v => cosMax - v);
-  const T8 = [...Array(256)].map((_, i) => Math.min(255, Math.round(256 * Math.log2(1 + (i + .3) / 256))));
-  const Cst = -1536;                                   // K8 >= 0 down to d = 64 (octave 6) at the smallest cos
-  const oct = [...Array(24)].map((_, H) => H < 1 ? 0 : 32 * (H < 2 ? 8 : H < 4 ? 9 : H < 8 ? 10 : H < 16 ? 11 : 12) - 192);
-  const ixb = [...Array(24)].map((_, H) => H < 2 ? 0 : H < 4 ? (H & 1) << 7 : H < 8 ? (H & 3) << 6 : H < 16 ? (H & 7) << 5 : (H & 15) << 4);
-  const E4 = [...Array(260)].map((_, k) => Math.round(4 * Math.max(1, Math.min(254, 22528 * 2 ** (-(8 * k - cosMax - Cst - 0.5) / 256)))));
-  const dI = [...Array(256)].map((_, k) => E4[k] - E4[k + 1]);
-  const NDI = Math.max(...dI) + 1;
-  const dq = [...Array(NDI * 8)].map((_, i) => Math.max(0, 18 - Math.round((i >> 3) * (i & 7) / 8)));
-  return { S, kI: [], fy: T8, cof8: cosC, cos8S: cos8.map(v => Math.round(v / 8)), oct, ixb, cosMax, Cst, eHi: E4.slice(0, 256).map(v => Math.max(0, (v >> 2) - 4)), eLo: E4.slice(0, 256).map(v => v & 3), dI8: dI.map(d => d * 8), dq };
+  const cosC = hCos.map(v => Math.max(0, Math.round((cosMax - 256 * Math.log2(1 / v)) / 256 * 512) + off));   // 1/512 octave, + the build's offset
+  const fT = [...Array(256)].map((_, i) => Math.round(512 * (Math.log2(1 + (i + .5) / 256) - (i + .5) / 256)));
+  const Cst = -1536;                                   // K >= 0 down to d = 64 (octave 6) at the smallest cos
+  const oct = [...Array(25)].map((_, H) => H === 24 ? 32 : H < 1 ? 0 : 32 * (H < 2 ? 8 : H < 4 ? 9 : H < 8 ? 10 : H < 16 ? 11 : 12) - 192);   // [24]: the first cell's octave 7
+  const ixb = [...Array(25)].map((_, H) => H < 2 || H === 24 ? 0 : H < 4 ? (H & 1) << 7 : H < 8 ? (H & 3) << 6 : H < 16 ? (H & 7) << 5 : (H & 15) << 4);
+  const E8 = [...Array(260)].map((_, k) => Math.round(8 * Math.max(1, Math.min(254, 22528 * 2 ** (-(8 * k - cosMax - Cst) / 256)))));
+  const dI = [...Array(256)].map((_, k) => Math.min(31, E8[k] - E8[k + 1]));
+  const K16 = dI.map(d => d > 15).lastIndexOf(true) + 1;   // k below this has dI >= 16: the dq table's second page (k saturated at the top, dI 0, is far past 100 px)
+  const BIAS = 36;                                     // 32 + 4: the rounding, and the 4 pixels eHi gives back
+  const dq = [...Array(512)].map((_, i) => { const d = (i >> 8) * 16 + ((i >> 4) & 15), q = i & 15; return Math.max(0, BIAS - Math.round(d * q / 16)); });
+  return { S, kI: [], fy: fT, fy2: fT.map((f, i) => f + 2 * (i & 7) - ((i >> 2) & 1)), s3: [...Array(48)].map((_, i) => i >> 3), eLoF: E8.slice(0, 256).map((v, k) => (v & 7) | (k < K16 ? 0x80 : 0)), cof8: cosC, cos8S: cos8.map(v => Math.round(v / 8)), oct, ixb, cosMax, Cst, K16,
+    eHi: E8.slice(0, 256).map(v => Math.max(0, (v >> 3) - 4)), eLo: E8.slice(0, 256).map(v => v & 7), dI16: dI.map(d => (d & 15) << 4), dq };
 };
 // what castRay does, for a distance and a column: { px, a, k } = colH, colHF, and the k it parks
 const hfxLook = (X, d, c) => {
-  const H = d >> 8, Lo = d & 255; let base, ix;
-  if (H === 0) { if (Lo >= 128) { base = 32; ix = (Lo << 1) & 255; } else { base = 0; ix = Lo >= 64 ? (Lo << 2) & 255 : 0; } }
-  else { ix = (Lo >> (HZSHIFT(H) - 3)) | X.ixb[H]; base = X.oct[H]; }
-  const G = X.fy[ix] + X.cof8[c], k = base + (G >> 3), q = G & 7;
-  const A = X.eLo[k] + X.dq[X.dI8[k] + q]; return { k, px: X.eHi[k] + (A >> 2), a: A & 3 };
+  const H = d >> 8, Lo = d & 255; let ix, b = 0;
+  if (H === 0) { if (Lo >= 128) ix = (Lo << 1) & 255; else ix = Lo >= 64 ? (Lo << 2) & 255 : 0; }
+  else if (H === 1) ix = Lo;
+  else { const sh = HZSHIFT(H) - 3; ix = (Lo >> sh) | X.ixb[H]; if (H < 8) b = (Lo >> (sh - 1)) & 1; }
+  const base = H === 0 ? (Lo >= 128 ? 32 : 0) : X.oct[H];
+  const S = ((ix & 7) << 1) + b + X.fy[ix] + X.cof8[c], k = base + (ix >> 3) + (S >> 4), q = S & 15;
+  const A = X.eLo[k] + X.dq[(k < X.K16 ? 256 : 0) + X.dI16[k] + q]; return { k, px: X.eHi[k] + (A >> 3), a: A & 7 };
 };
 let HL, HF = null, HFL = null;
 for (let S = 60; ; S -= 0.05) { HL = hBuild(S); if (HL.top <= 255 && (!HFRAC || HFLIN || HFX || hfBuild(S).top <= 255)) break; }
@@ -1294,9 +1292,9 @@ if (HFX) {
   for (let d = 1; d < 24 * 256; d++) for (let c = 0; c < NLOG; c++) {
     const r = hfxLook(HF, d, c), ex = 2816 * 8 / (d * hCos[c]);
     if (r.k > 255) throw new Error('HFRAC=4: k = ' + r.k + ' at d ' + d + ', column ' + c + ' -- past its page');
-    const e = Math.abs(Math.min(100, (4 * r.px + r.a - 2) / 4) - Math.min(100, ex)); sum += e; n++; worst = Math.max(worst, e);
+    const e = Math.abs(Math.min(100, (8 * r.px + r.a - 4) / 8) - Math.min(100, ex)); sum += e; n++; worst = Math.max(worst, e);
   }
-  console.log('HFRAC=4: exact fold, ' + HF.dq.length + ' dq, worst ' + worst.toFixed(2) + 'px / mean ' + (sum / n).toFixed(3) + 'px vs exact (capped at 100)');
+  console.log('HFRAC=4 E8: 3-bit lookup, ' + HF.dq.length + ' dq, worst ' + worst.toFixed(2) + 'px / mean ' + (sum / n).toFixed(3) + 'px vs exact (capped at 100)');
 }
 if (HFRAC && !HFLIN && !HFX) {
   if (!HZ5) throw new Error('HFRAC needs HZ5 (the fold is five zones)');
@@ -3371,21 +3369,25 @@ const iscLoopL = () => {
   const fast = k => `isYd${k}:  sbc #$00                ; PATCHED to this column's step, n or n + 1: a BORROW is a pixel step
         bcc issd${k}            ; a step: out of line
 iswd${k}:
-        !byte $9c,<colHs+${4 - k},>colHs+${4 - k}   ; = "sty colHs+${4 - k},x" (SHY, undocumented -- see STY_COLH_X): the column X - ${k}`;
+        !byte $9c,<colHs+${8 - k},>colHs+${8 - k}   ; = "sty colHs+${8 - k},x" (SHY, undocumented -- see STY_COLH_X): the column X - ${k}`;
   const slow = k => `issd${k}:  adc dxv                 ; (carry clear, from the borrow) u += dx: a pixel
         dey
         bcc issd${k}            ; still short of 0: another
         bcs iswd${k}            ; always (carry set)`;
   return `isFTd:
-${[1, 2, 3, 4].map(fast).join('\n')}
+${[1, 2, 3, 4, 5, 6, 7, 8].map(fast).join('\n')}
         dex
         dex
         dex
-        dex                     ; past the group's four columns (stored at colH-1..-4,x)
+        dex
+        dex
+        dex
+        dex
+        dex                     ; past the group's eight columns (stored at colHs+7..0,x)
 isCFd:  cpx #$00                ; PATCHED to the bound: more groups? (carry set: as the sbc's need)
         bcs isFTd
         ${IS_EXIT()}            ; the last group is whole: the end of the span
-${[1, 2, 3, 4].map(slow).join('\n')}`;
+${[1, 2, 3, 4, 5, 6, 7, 8].map(slow).join('\n')}`;
 };
 // HFPC's RIGHT-going cascade (the line falls from the high end at L, rightward): the mirror image. Its error is kept as e = err - dx (always
 // negative, as a byte: 256 - dx .. 255), so the CARRY out of "adc #step" IS the pixel step (err + step >= dx): no cmp against dx and no 9th bit.
@@ -3401,15 +3403,19 @@ ${stoK(k)}`;
         bcs issa${k}            ; still >= 0: another
         bcc iswa${k}            ; always (carry clear)`;
   return `isFTa:
-${[1, 2, 3, 4].map(fast).join('\n')}
+${[1, 2, 3, 4, 5, 6, 7, 8].map(fast).join('\n')}
         inx
         inx
         inx
-        inx                     ; past the group's four columns (stored at colHs+1..4,x)
+        inx
+        inx
+        inx
+        inx
+        inx                     ; past the group's eight columns (stored at colHs+1..8,x)
 isCFa:  cpx #$00                ; PATCHED to the bound: more groups? (carry clear: as the adc's need)
         bcc isFTa
         ${IS_EXIT()}            ; the last group is whole: the end of the span
-${[1, 2, 3, 4].map(slow).join('\n')}`;
+${[1, 2, 3, 4, 5, 6, 7, 8].map(slow).join('\n')}`;
 };
 const iscLoop = (d, step, tail) => {
   // The fast cascade's dyv and dxv are IMMEDIATES, patched once a span (isLim): 2 cycles a
@@ -11417,8 +11423,8 @@ stackLT = ${hx16(SCRATCH_AT.stackLT)}
 stackRT = ${hx16(SCRATCH_AT.stackRT)}
 ; per-logical-column arrays, now 160 entries each (was 80). Page-aligned so a column
 ; index never needs a 16-bit add.
-${HFPC ? `colHs   = ${hx16(COLH_AT)}                 ; HFPC: the page with H+1 = $ff; the stores are colHs+k,x and colH is 4 above, so X never goes below 0
-colH    = ${hx16(COLH_AT + 4)}` : `colH    = ${hx16(COLH_AT)}${SHYCOL ? '                 ; SHYCOL: the page with H+1 = $ff (see ispanSto)' : ''}`}
+${HFPC ? `colHs   = ${hx16(COLH_AT)}                 ; HFPC: the page with H+1 = $ff; the stores are colHs+k,x and colH is 8 above, so X never goes below 0
+colH    = ${hx16(COLH_AT + 8)}` : `colH    = ${hx16(COLH_AT)}${SHYCOL ? '                 ; SHYCOL: the page with H+1 = $ff (see ispanSto)' : ''}`}
 seamC0  = ${hx(SEAM0)}                 ; the first SEAM glyph code and how many there are (NSEAM): not used by
 seamCN  = ${hx(NSEAM)}                 ;   the code, exported in the labels for tools/frames.mjs's seam-step count
 ; ---- the per-frame arrays ----
@@ -11996,10 +12002,11 @@ hfB     = $d5
 ${HFPC ? `hpN     = $d6                   ; HFPC (interpSpan's setup; no split, so the split's cells are free): the line's step, whole pixels (n)
 hpF     = $d7                   ;   and its quarter bits
 vpAx    = $d8                   ;   the FRAME's: the axis (runPFT bit 6: $40 or 0) whose faces have the vanishing point
-dx3     = $d9                   ;   W & 3: the cyclic tables' index
+dx7     = $d9                   ;   W & 7: the cyclic tables' index
 vpR     = $da                   ;   the FRAME's vanishing column, 0..201 (0 for one left of column 0: it is the right-going test's only)
 hpR     = $db                   ;   the first group's X
 vpN     = $dd                   ;   the FRAME's vanishing column negated, as a byte (the left-going test's: R + vpN = R - vp)
+hpA     = $dc                   ;   the high end's eighth pixel, consumed by the start error's shifts
 ` : `hfCnt   = $d6                   ; HFRAC=2, interpSpan: the right ends pushed and not yet interpolated
 hfSL    = $d7                   ;   the span as it came in (the pieces change spanL/spanR; seamSpan wants the whole)
 hfSR    = $d8
@@ -16015,19 +16022,21 @@ isAhi: sec
 
 ; ===== interpolate colH linearly across a same-face span [spanL,spanR] (Bresenham) =====
 ;@@HFPC-BEGIN
-        ; ---- HFPC=1 + the VANISHING POINT: the integer Bresenham's loop, the quarter pixels in the PATCHES ----
-        ; The height is P (colH) and a (colHF): V = 4P + a quarter pixels. A line's step is N = 4n + f quarter pixels over dx
-        ; columns: an ordinary Bresenham error term (compared against dx itself) gains n a column, and the f quarter bits are a counter
-        ; that carries into it, so a column adds n or n + 1 -- a pattern that repeats every four columns, the cascade's four slots. The counter
-        ; starts at 0 in slot 1, so a step of f has ONE pattern (f = 1: slot 4 adds n + 1; 2: slots 2 and 4; 3: slots 2, 3 and 4; 0: none).
+        ; ---- HFPC=1 + the VANISHING POINT: the integer Bresenham's loop, the eighth pixels in the PATCHES ----
+        ; The height is P (colH) and a (colHF, 0..7): V = 8P + a eighth pixels. A line's step is N = 8n + f eighths over dx
+        ; columns: an ordinary Bresenham error term (compared against dx itself) gains n a column, and the f eighth bits are a counter
+        ; that carries into it, so a column adds n or n + 1 -- a pattern that repeats every eight columns, the cascade's eight slots. The
+        ; n + 1 slots NEST: f = 1 steps slot 8; 2: 8 and 4; 3: 8, 4 and 2; 4: + 6; 5: + 1; 6: + 5; 7: + 3 (bit reversal), so the patches are one
+        ; chain of stores that a patched jump enters f stores from its end. (A floor pattern spreads the f the most evenly; the nested order
+        ; measures the same in the shimmer simulation, build/hvp.mjs E8=1: 6266 returns against 6268.)
         ; THE LINE ALWAYS FALLS, from the span's HIGH end: a face's height is exactly linear in the column and reaches 0 at its
         ; VANISHING column, which the angle alone gives (once a frame: vpR, the column, vpN, its negative, vpAx, the axis that has one). When that column lies beyond
-        ; the low end (and within -42..201 columns) the line runs from the high end to it: dx = the distance to it, N = V - 2 (V = 2 is height 0),
+        ; the low end (and within -42..201 columns) the line runs from the high end to it: dx = the distance to it, N = V - 4 (V = 4 is height 0),
         ; and it runs ONE COLUMN FURTHER than the span, so the low end's own column is overridden by the line (steadier by far than
         ; the cast's, which carries its own ray noise). Else (no vanishing point in reach) it is the plain line between the two ends,
         ; still from the high end. So there are two cascades, right-going from L (isYa: dey, inx) and left-going from R (isYd: dey, dex).
         ; The first group is entered part-way (r + 1 columns of it) so the LAST group is whole and ends at the last column.
-        ; The stores are colHs+k,x (colHs = colH - 4): X never goes below 0 and the SHY operand stays on page $fe.
+        ; The stores are colHs+k,x (colHs = colH - 8): X never goes below 0 and the SHY operand stays on page $fe.
         ; (vp5: the direction of a span with the vanishing point beyond it is the vanishing point's side, not the ends' heights.)
         ; The setup keeps nothing in the zero page it can patch or hold in a register: the bound (isCF*) and the entry slot (hp J*) are patched where
         ; they are known, hpR carries the start column, and the start error is worked out last, so it is in A when the cascade starts.
@@ -16039,9 +16048,9 @@ isSub:
         sta dxv                 ; W = R - L
         cmp #$02
         bcc isRt                ; no interior columns (C is set from here on)
-        and #$03
-        sta dx3                 ; W & 3: the index of the cyclic tables below (r = (W - 2) & 3 for the plain line, (W - 1) & 3 for the vanishing point's:
-                                ; the tables are the four-slot cycle rotated to start at r = 2 and run one entry on, so it is dx3 or dx3 + 1)
+        and #$07
+        sta dx7                 ; W & 7: the index of the cyclic tables below (r = (W - 2) & 7 for the plain line, (W - 1) & 7 for the vanishing point's:
+                                ; the tables are the eight-slot cycle rotated to start at r = 6 and run one entry on, so it is dx7 or dx7 + 1)
         ldy faceIdT,x           ; this face's axis (runPFT bit 6), against the frame's: the axis whose faces have a vanishing point
         lda runPFT,y
         and #$40
@@ -16055,28 +16064,32 @@ isSub:
         bcc hpLt                ; < R (C clear): it may be beyond L
         ; ---- the vanishing point is right of R: the line falls to the right from L, through it ----
 hpRv:   ldy spanL
-        lda spanR               ; (C set) the bottoms' bound is R + 1
+        txa                     ; (X is R; C set) the bottoms' bound is R + 1
         adc #$00
         sta isCFa+1
         lda vpR
         sec
         sbc spanL               ; dvp = vp - L
         sta dxv                 ; the error compares against dvp
-        ldx dx3
-        lda hpEntA+1,x          ; r = (W - 1) & 3
+        ldx dx7
+        lda hpEntA+1,x          ; r = (W - 1) & 7
         sta hpJa+1
         lda hpRA+1,x
         adc spanL               ; (C set) L + r + 1
         sta hpR
         sec
         lda colHF,y
-        sbc #$02                ; N = V - 2
-        sta hpF
+        sta hpA                 ; the high end's eighth pixel, for the start error
+        sbc #$04                ; N = V - 4
+        and #$07                ; f (and keeps the borrow for the sbc below)
+        tax
+        lda hpPA,x
+        sta hpPja+1             ; the chain's entry, patched here: X is free
         lda colH,y
         sta hcur
         sbc #$00
-        sta hpN
-        jmp hpTa
+        tax                     ; n
+        jmp hpTa1
 hpLt:   lda spanR
         adc vpN                 ; dvp = R - vp, 0..201 (vp < R, so it cannot wrap; vpN = -vp as a byte)
         cmp dxv
@@ -16087,26 +16100,32 @@ hpLv:   ldy spanL               ; the bottoms' bound is L + 1 (the last column i
         iny
         sty isCFd+1
         sta dxv                 ; the error compares against dvp
-        ldy dx3
-        lda hpEntD+1,y          ; the slot that starts the first group: 4 - r, r = (W - 1) & 3 (the low byte of a jmp: the four slots share a page)
+        ldy dx7
+        lda hpEntD+1,y          ; the slot that starts the first group: 8 - r, r = (W - 1) & 7 (the low byte of a jmp: the eight slots share a page)
         sta hpJd+1
-        lda hpRD+1,y            ; 2 - r, as a byte (the carry adds the 1)
-        adc spanR               ; (C set) R + 3 - r: the first group's X
+        lda hpRD+1,y            ; 6 - r, as a byte (the carry adds the 1)
+        adc spanR               ; (C set) R + 7 - r: the first group's X
         sta hpR
         sec
         lda colHF,x
-        sbc #$02                ; N = V - 2
-        sta hpF
+        sta hpA
+        sbc #$04                ; N = V - 4
+        and #$07                ; f
+        tay
+        lda hpPD,y
+        sta hpPjd+1             ; the chain's entry, patched here: Y is free
         lda colH,x
         sta hcur
         sbc #$00
-        sta hpN
-        jmp hpTd
+        tay                     ; n
+        jmp hpTd1
 hpCh:   ldy spanL               ; no vanishing point beyond the span: which end is high?
         sec
         lda colHF,y
+        sta hpA                 ; (if L is the high end)
         sbc colHF,x
-        sta hpF                 ; the low byte of  L - R
+        and #$07
+        sta hpF                 ; the low three bits of  L - R (the and keeps the borrow)
         lda colH,y
         sta hcur                ; the high end's height, if it is L
         sbc colH,x              ; A = n, the high byte: C set: L is the high end, C clear: R is
@@ -16114,49 +16133,51 @@ hpCh:   ldy spanL               ; no vanishing point beyond the span: which end 
         jmp hpLw                ; (out of branch range)
 hpRh:   ; ---- L is the high end: the plain line falls to the right ----
         sta hpN
-        lda spanR               ; the bound R
-        sta isCFa+1
-        ldx dx3
-        lda hpEntA,x          ; the slot that starts the first group: 4 - r, r = (W - 2) & 3
+        stx isCFa+1             ; the bound R (X is still R)
+        ldx dx7
+        lda hpEntA,x          ; the slot that starts the first group: 8 - r, r = (W - 2) & 7
         sta hpJa+1
         lda hpRA,x            ; r
         adc spanL               ; (C set) L + r + 1: the first group's X
         sta hpR
-hpTa:  ldx hpN                 ; the steps: n, or n + 1 where the quarter-bit counter carries
+hpTa:  ldy hpF                 ; f = 0..7: enter the chain f stores from its end
+        lda hpPA,y
+        sta hpPja+1
+        ldx hpN                 ; the steps: n, or n + 1 where the eighth-bit counter carries
+hpTa1:                               ; (the vanishing-point paths enter here: the chain's entry is patched and n is in the register already)
         stx isYa1+1
         stx isYa2+1
         stx isYa3+1
         stx isYa4+1
+        stx isYa5+1
+        stx isYa6+1
+        stx isYa7+1
+        stx isYa8+1
         inx                     ; n + 1
-        lda hpF
-        and #$03
-        beq hpQa
-        cmp #$02
-        bcc hpPa1
-        beq hpPa2
-        stx isYa3+1             ; f = 3: slots 3, 2 and 4 step n + 1
-hpPa2:  stx isYa2+1             ; f = 2: slots 2 and 4
-hpPa1:  stx isYa4+1             ; f = 1: slot 4
-hpQa:   lda colHF,y             ; q = a dx / 4, a = the high end's quarter pixel
-        beq hpQae
-        cmp #$02
+hpPja:  jmp hpQa                  ; PATCHED (low byte): f = 0 is the end of the chain
+hpCa7:  stx isYa3+1             ; f = 7 enters here: slots 3, 5, 1, 6, 2, 4, 8, the last f of them are the n + 1 ones
+hpCa6:  stx isYa5+1
+hpCa5:  stx isYa1+1
+hpCa4:  stx isYa6+1
+hpCa3:  stx isYa2+1
+hpCa2:  stx isYa4+1
+hpCa1:  stx isYa8+1
+hpQa:   lda #$00                ; q = a dx / 8, a = the high end's eighth pixel (hpA)
+        lsr hpA                 ; step 0: acc = (b0 dx) >> 1  (the accumulator is 0, so no add: a load)
+        bcc hpQa0
+        lda dxv
+hpQa0:  lsr
+        lsr hpA
         bcc hpQa1
-        beq hpQa2
-        lda dxv                 ; a = 3: dx - ((dx + 3) >> 2)   (C is set, by the cmp: + 3)
-        adc #$02
-        lsr
-        lsr
-        eor #$ff
-        sec
+        clc
         adc dxv
-        jmp hpQae
-hpQa1:  lda dxv                 ; a = 1: dx >> 2
-        lsr
-        lsr
-        jmp hpQae
-hpQa2:  lda dxv                 ; a = 2: dx >> 1
-        lsr
-hpQae:  eor #$ff                ; e = err - dx = (dx - 1 - q) - dx = -1 - q = NOT q (see the cascade)
+hpQa1:  ror
+        lsr hpA
+        bcc hpQa2
+        clc
+        adc dxv
+hpQa2:  ror
+        eor #$ff                ; e = err - dx = (dx - 1 - q) - dx = -1 - q = NOT q (see the cascade)
         ldx hpR                 ; X = L + r + 1 (the first group's X)
         ldy hcur                ; Y = the high end's height
         clc                     ; the cascade runs with carry CLEAR
@@ -16164,8 +16185,10 @@ hpJa:   jmp isYa1               ; PATCHED (low byte): the slot to start in
         ; ---- R is the high end: the plain line falls to the left ----
 hpLw:   sec
         lda colHF,x
+        sta hpA
         sbc colHF,y
-        sta hpF                 ; the low byte of  R - L
+        and #$07
+        sta hpF                 ; the low three bits of  R - L
         lda colH,x
         sta hcur                ; R is the high end
         sbc colH,y
@@ -16173,47 +16196,50 @@ hpLw:   sec
 hpLn:   iny                     ; (Y = L) the bound L + 2 (the last column is L + 1)
         iny
         sty isCFd+1
-        ldy dx3
-        lda hpEntD,y          ; r = (W - 2) & 3
+        ldy dx7
+        lda hpEntD,y          ; r = (W - 2) & 7
         sta hpJd+1
         lda hpRD,y
-        adc spanR               ; (C set) R + 3 - r
+        adc spanR               ; (C set) R + 7 - r
         sta hpR
-hpTd:  ldy hpN                 ; the steps: n, or n + 1 where the quarter-bit counter carries
+hpTd:  ldx hpF                 ; f = 0..7: enter the chain f stores from its end
+        lda hpPD,x
+        sta hpPjd+1
+        ldy hpN                 ; the steps: n, or n + 1 where the eighth-bit counter carries
+hpTd1:                               ; (the vanishing-point paths enter here: the chain's entry is patched and n is in the register already)
         sty isYd1+1
         sty isYd2+1
         sty isYd3+1
         sty isYd4+1
+        sty isYd5+1
+        sty isYd6+1
+        sty isYd7+1
+        sty isYd8+1
         iny                     ; n + 1
-        lda hpF
-        and #$03
-        beq hpQd
-        cmp #$02
-        bcc hpPd1
-        beq hpPd2
-        sty isYd3+1             ; f = 3: slots 3, 2 and 4 step n + 1
-hpPd2:  sty isYd2+1             ; f = 2: slots 2 and 4
-hpPd1:  sty isYd4+1             ; f = 1: slot 4
-hpQd:   lda colHF,x             ; q = a dx / 4, a = the high end's quarter pixel
-        beq hpQde
-        cmp #$02
+hpPjd:  jmp hpQd                  ; PATCHED (low byte): f = 0 is the end of the chain
+hpCd7:  sty isYd3+1             ; f = 7 enters here: slots 3, 5, 1, 6, 2, 4, 8, the last f of them are the n + 1 ones
+hpCd6:  sty isYd5+1
+hpCd5:  sty isYd1+1
+hpCd4:  sty isYd6+1
+hpCd3:  sty isYd2+1
+hpCd2:  sty isYd4+1
+hpCd1:  sty isYd8+1
+hpQd:   lda #$00                ; q = a dx / 8, a = the high end's eighth pixel (hpA)
+        lsr hpA                 ; step 0: acc = (b0 dx) >> 1  (the accumulator is 0, so no add: a load)
+        bcc hpQd0
+        lda dxv
+hpQd0:  lsr
+        lsr hpA
         bcc hpQd1
-        beq hpQd2
-        lda dxv                 ; a = 3: dx - ((dx + 3) >> 2)   (C is set, by the cmp: + 3)
-        adc #$02
-        lsr
-        lsr
-        eor #$ff
-        sec
+        clc
         adc dxv
-        jmp hpQde
-hpQd1:  lda dxv                 ; a = 1: dx >> 2
-        lsr
-        lsr
-        jmp hpQde
-hpQd2:  lda dxv                 ; a = 2: dx >> 1
-        lsr
-hpQde:  ldx hpR                 ; the left cascade's down-counter u = dx - 1 - err starts at q: A = q;  X = R + 3 - r
+hpQd1:  ror
+        lsr hpA
+        bcc hpQd2
+        clc
+        adc dxv
+hpQd2:  ror
+        ldx hpR                 ; the left cascade's down-counter u = dx - 1 - err starts at q: A = q;  X = R + 7 - r
         ldy hcur                ; Y = the high end's height
         sec                     ; the cascade runs with carry SET
 hpJd:   jmp isYd1               ; PATCHED (low byte): the slot to start in
@@ -16991,12 +17017,15 @@ ${HFLIN ? `        ora hlIxBT,x            ; + the zone's bits of y above the ke
         rts
 `};@@HFHZ-END
 ;@@HFXHZ-BEGIN
-        ; ---- HFRAC=4 (see hfxBuild): the position in the octave as a byte: ix = the zone's bits | remL >> (s - 3) ----
+        ; ---- E8 (see e8model.mjs): the 3-bit lookup. Z = 16 base + 2 ix + f[ix] + cosC[c] in 1/512 octave; k = Z >> 4, q = Z & 15 ----
+        ; ix = the distance's top 8 bits below its leading one (the zone's bits | remL >> (s - 3)). The bit below it moved the worst error by nothing
+        ; (build/_nob.mjs) and is dropped, except at remH 2-7, the zones with one that is worth it (hf2/hf1, below: it adds the bit to S; simulated over 40 jittered start sets: 8 cells -242 returns, 4 cells -183, more cells nothing). The low nibble of 2 ix is
+        ; (ix & 7) * 2, and S = that + f[ix] + cosC[c] <= 189 is ONE byte.
         ldx remH
         lda remL
         cpx #1
-        beq hf0                 ; remH 1: [1, 2) cells: the shift is 0
         bcc hfFc                ; remH 0: the first cell, below
+        beq hfIx                ; remH 1: [1, 2) cells: ix = remL
         cpx #4
         bcc hf1                 ; remH 2-3: 1
         cpx #8
@@ -17005,59 +17034,74 @@ ${HFLIN ? `        ora hlIxBT,x            ; + the zone's bits of y above the ke
         bcc hf3                 ; remH 8-15: 3
         lsr                     ; remH 16-23: 4
 hf3:    lsr
-hf2:    lsr
-hf1:    lsr
-hf0:    ora hxIxBT,x            ; + the zone's bits above the kept ones: ix
-        sta hfF
-        lda hxOctT,x            ; the zone's octave: its base k, in steps
-        sta hfB
-hzLg:   ldy hfF                 ; ix
-        lda hLfyT,y             ; T8: 256 log2(1 + u), the log of the position in the octave, in eighths of a step
-        ldy col
-        clc
-        adc hCofT8,y            ; + the column's cos, offset to >= 0: G, its 9th bit in the carry
-        sta hfF
-        ror
         lsr
-        lsr                     ; G >> 3: the whole steps
+        lsr
+        ora hxIxBT,x            ; + the zone's bits above the kept ones: ix
+hfIx:   tay                     ; Y = ix
+        lsr
+        lsr
+        lsr                     ; ix >> 3: the position's own steps; C = bit 2 of ix (hLfyT takes it back)
+        ora hxOctT,x            ; + the zone's octave, its base k in steps (a multiple of 32: no bit in common)
+        sta hfB
+        lda hLfyT,y             ; f[ix] = log2(1 + u) - u, in 1/512 octave (<= 44), + 2 (ix & 7) (u's low bits), - bit 2 of ix (the carry's)
+        ldy col
+        adc hCofT8,y            ; + the column's cos, offset to >= 0 (<= 130), + that carry: S, a byte (<= 188: no carry)
+hfS:    tax                     ; X = S
+        lsr
+        lsr
+        lsr
+        lsr                     ; S >> 4: the whole steps it adds
         clc
         adc hfB                 ; k
         sta rcpT,y              ; parked for pivOne (cos in it: the pivot takes it out, once a boundary)
+        tay                     ; Y = k from here (X is S, then the dq table's index)
+        txa
+        and #$0f                ; q: how far into the step, in sixteenths
+        ora hDI16T,y            ; + 16 * (dI & 15), dI = the step's drop in eighth pixels (<= 31): the dq table's row
         tax
-        lda hfF
-        and #$07                ; q
-        ora hDI8T,x             ; + 8 * (E4[k] - E4[k+1]): the table row
-        tay
-        lda hLoT,x
-        clc
-        adc hDqT,y              ; the quarter pixels: rounded (+2) and biased
+        lda hLoT,y              ; E8[k] & 7, and bit 7 set below K16: dI >= 16, the table's second page
+        bmi hfDB
+        adc hDqT,x              ; (C is clear) the eighth pixels: E8[k] - dI q / 16, rounded (+4) and biased: <= 43
+hfTl:   tax
+        lda hS3T,x              ; >> 3
+        adc hHiT,y
         ldy col
-        sta hfF
-        and #$03
-        sta colHF,y             ; the quarter pixel below colH
-        lda hfF
-        lsr
-        lsr
-        clc
-        adc hHiT,x
         sta colH,y
+        txa
+        and #$07
+        sta colHF,y             ; the eighth pixel below colH
         rts
+hfDB:   and #$07
+        adc hDqT+256,x          ; (C is clear)
+        bcc hfTl                ; always (no carry: it is at most 7 + 36)
+hf2:    lsr                     ; remH 4-7: ix = remL >> 2 (the second shift of hf1, C = the bit below it)
+hf1:    lsr                     ; remH 2-3: ix = remL >> 1, C = the bit below it
+        ora hxIxBT,x
+        bcs hfIxB
+        bcc hfIx                ; always
+hfIxB:  tay                     ; the same as hfIx, with that bit added to S
+        lsr
+        lsr
+        lsr
+        ora hxOctT,x
+        sta hfB
+        lda hLfyT,y
+        ldy col
+        adc hCofT8,y
+        adc #$01                ; (C is clear: S <= 189)
+        bcc hfS                 ; always
 hfFc:   cmp #$80                ; the first cell: remL
         bcc hfFd
         asl                     ; remL >= 128: octave 7, ix = 2 (remL - 128)
-        ldx #$20                ; its base, 32 steps
-hfFe:   sta hfF
-        stx hfB
-        jmp hzLg
+        ldx #$18                ; the extra zone 24: its base, 32 steps
+        bcs hfIx                ; always
 hfFd:   cmp #$40
         bcc hfFs
         asl
-        asl                     ; remL 64-127: octave 6, ix = 4 (remL - 64), base 0
-        ldx #$00
-        beq hfFe                ; always
+        asl                     ; remL 64-127: octave 6, ix = 4 (remL - 64), base 0 (X = 0)
+        bcs hfIx                ; always
 hfFs:   lda #$00                ; remL < 64: saturated
-        tax
-        beq hfFe                ; always
+        beq hfIx                ; always
 ;@@HFXHZ-END
 ;@@OLDHZ-BEGIN
 ${HZ5 ? `        ; FIVE zones (HZ5), tested nearest first -- 70% of rays end within 2 cells, 89% within 4 -- and
@@ -25350,16 +25394,19 @@ hHiT:   ${chunk(HFL.eHi, 32).trim()}
 hlPT:   ${chunk(HFL.pt, 32).trim()}
 hlAT:   ${chunk(HFL.at, 32).trim()}
 ` : ''}${HFRAC && !HFLIN ? `${HFX ? '' : `hLogKT: ${chunk(HF.kI, 32).trim()}
-`}hLfyT:  ${chunk(HF.fy, 32).trim()}
+`}hLfyT:  ${chunk(HF.fy2, 32).trim()}
 hHiT:   ${chunk(HF.eHi, 32).trim()}
-hLoT:   ${chunk(HF.eLo, 32).trim()}
-hDI8T:  ${chunk(HF.dI8, 32).trim()}
+hLoT:   ${chunk(HF.eLoF, 32).trim()}
+hDI16T: ${chunk(HF.dI16, 32).trim()}
+hS3T:   ${chunk(HF.s3, 32).trim()}
 hDqT:   ${chunk(HF.dq, 32).trim()}
-` : ''}${HFPC ? `; the tables of the four-slot cycle, rotated to start at r = 2 and one entry longer: indexed by W & 3 (the plain line: r = (W - 2) & 3) or (W & 3) + 1 (the vanishing point's: r = (W - 1) & 3)
-hpEntA: !byte <isYa2,<isYa1,<isYa4,<isYa3,<isYa2    ; the slot that starts the first group: 4 - r
-hpEntD: !byte <isYd2,<isYd1,<isYd4,<isYd3,<isYd2
-hpRA:   !byte 2,3,0,1,2                              ; r: the right-going first X is L + r + 1
-hpRD:   !byte 0,255,2,1,0                            ; 2 - r, as a byte: the left-going first X is R + 3 - r (the carry adds the 1)
+` : ''}${HFPC ? `; the tables of the eight-slot cycle, rotated to start at r = 6 and one entry longer: indexed by W & 7 (the plain line: r = (W - 2) & 7) or (W & 7) + 1 (the vanishing point's: r = (W - 1) & 7)
+hpEntA: !byte <isYa2,<isYa1,<isYa8,<isYa7,<isYa6,<isYa5,<isYa4,<isYa3,<isYa2    ; the slot that starts the first group: 8 - r
+hpEntD: !byte <isYd2,<isYd1,<isYd8,<isYd7,<isYd6,<isYd5,<isYd4,<isYd3,<isYd2
+hpRA:   !byte 6,7,0,1,2,3,4,5,6                      ; r: the right-going first X is L + r + 1
+hpRD:   !byte 0,255,6,5,4,3,2,1,0                    ; 6 - r, as a byte: the left-going first X is R + 7 - r (the carry adds the 1)
+hpPA:   !byte <hpQa,<hpCa1,<hpCa2,<hpCa3,<hpCa4,<hpCa5,<hpCa6,<hpCa7   ; f = 0..7: where the chain of n + 1 stores is entered
+hpPD:   !byte <hpQd,<hpCd1,<hpCd2,<hpCd3,<hpCd4,<hpCd5,<hpCd6,<hpCd7
 vpT:    ${chunk(VPTAB, 32).trim()}
 ` : ''}${SEAMLOG ? `s2At:   ${chunk(s2At8, 32).trim()}
 s2C8D:  ${chunk(s2C8, 32).trim()}
@@ -31147,8 +31194,8 @@ const ALIGNED_T = {
     // rows further down, "everything looked stretched vertically" -- the user.)
     hExpT: 256, ...(HFX ? {} : { hLogT: 256 }), hCofT: { within: NLOG },
     ...(HFLIN ? { hlIxBT: { within: 24 }, hlKBT: { within: HROWS }, hlT: 256, hHiT: 256, hlPT: 256, hlAT: { within: HFL.at.length }, hlCofNT: { within: NLOG } } : {}),
-    ...(HFX ? { hxIxBT: { within: 24 }, hxOctT: { within: 24 }, hCos8S: { within: NLOG } } : {}),
-    ...(HFRAC && !HFLIN ? { ...(HFX ? {} : { hLogKT: 256 }), hLfyT: 256, hHiT: 256, hLoT: 256, hDI8T: 256, hDqT: { within: HF.dq.length }, hCofT8: { within: NLOG } } : {}),
+    ...(HFX ? { hxIxBT: { within: 25 }, hxOctT: { within: 25 }, hCos8S: { within: NLOG } } : {}),
+    ...(HFRAC && !HFLIN ? { ...(HFX ? {} : { hLogKT: 256 }), hLfyT: 256, hHiT: 256, hLoT: 256, hDI16T: 256, hS3T: { within: 48 }, hDqT: 256, hCofT8: { within: NLOG } } : {}),
     // (SEAMLOG's tables are not listed: everything here starts a page, and a crossing costs a lookup one
     // cycle -- the page starts cost the arena a kilobyte, measured.)
     // ---- THE ANGEL'S TWO DISTANCE MAPS MUST SHARE A LOW BYTE ----
@@ -31208,7 +31255,7 @@ writeFileSync('./build/iray.aligned.json', JSON.stringify(ALIGNED_T));
 // (vprof, per instruction), and a 4-byte one in the generic chooser cost 24 cy/frame. Short spans, so
 // the run's pad stays small: rfCol..rfEdgeL whole (181 bytes) wanted 116.
 writeFileSync('./build/iray.hotloops.json', JSON.stringify(['cdda', 'asLp', 'obKLp', 'ogEnL', 'irq..irqTk', 'pmCl..ecJ', 'rfSt3..edP1',
-  ...(SLBR ? ['slA0..rfNext'] : []), ...(ISCASC ? ['isFTa..isDx', 'isFTd..isDn'] : [])]));
+  ...(SLBR ? ['slA0..rfNext'] : []), ...(ISCASC ? ['isFTa..isDx', 'isFTd..isDn', 'hpCa7..hpQa', 'hpCd7..hpQd'] : [])]));
 writeFileSync('./build/iray.bufsizes.json', JSON.stringify(Object.fromEntries(
   [...asm.matchAll(/^([a-zA-Z][a-zA-Z0-9_]*)\s*=\s*\$([0-9a-fA-F]+)\s*(?:;.*)?$/gm)]
     .map(m => [m[1], parseInt(m[2], 16)]).filter(([, a]) => a >= 0x0200)
@@ -31875,7 +31922,7 @@ try {
     });
   }
   // HFPC enters the first group by patching the low byte of a jmp: the four slots a direction can start in must share a page
-  if (HFPC) for (const d of ['a', 'd']) { const hs = [1, 2, 3, 4].map(k => r.labels['isY' + d + k] >> 8); if (new Set(hs).size !== 1) throw new Error('HFPC: isY' + d + '1..4 span pages ' + hs.join(',') + ' (the entry patches only the low byte)'); }
+  if (HFPC) for (const d of ['a', 'd']) { for (const [nm, ls] of [['isY' + d + '1..8', [1, 2, 3, 4, 5, 6, 7, 8].map(k => 'isY' + d + k)], ['hpC' + d + '1..7, hpQ' + d, [1, 2, 3, 4, 5, 6, 7].map(k => 'hpC' + d + k).concat('hpQ' + d)]]) { const hs = ls.map(l => r.labels[l] >> 8); if (new Set(hs).size !== 1) throw new Error('HFPC: ' + nm + ' span pages ' + hs.join(',') + ' (the entry patches only the low byte)'); } }
   // interpSpan's per-column bodies (ISCASC's two cascades and the 9th-bit handlers between them) are
   // laid out so every branch reaches; a promoted one would cost a cycle on every column that passes
   // it. (The once-a-span setup may promote: ~2 spans a frame.)
@@ -32206,7 +32253,7 @@ try {
                 // of choice that put ARC_GLY on the level shadow's tail (see iray-bank3-overlap).
                 ...(SLOT_AT >= 0xc000 ? [['LEVELS', SLOT_AT, LVLREGION_END]] : []),
                 // SHYCOL: the column heights, on the one page SHY can store to (see ispanSto).
-                ...(SHYCOL ? [['COLH', COLH_AT, COLH_AT + COLH_N + (HFPC ? 4 : 0)]] : []),
+                ...(SHYCOL ? [['COLH', COLH_AT, COLH_AT + COLH_N + (HFPC ? 8 : 0)]] : []),
                 ['VECTORS', 0xfffa, 0x10000]];
   const used = [...usedNamed.map(([, lo, hi]) => [lo, hi]),
                 // a squatter's extent is unknown, so reserve to the next page boundary
