@@ -211,7 +211,7 @@ for (const LV of LEVELS) {
       if (e > worst) worst = e; if (e >= 6) glitch++;
     }
     // panel lines: each drawn seam's distance to the nearest true boundary (8 rays a column)
-    let seams = null;
+    let seams = null, seamCells = [], bndC = [];
     if (S0 !== undefined) {
       const bnd = []; let prev = null;
       for (let u = -0.5; u <= NLOG - 0.5; u += 0.125) {
@@ -221,10 +221,11 @@ for (const LV of LEVELS) {
       }
       const cols = new Set();
       for (let cy = 0; cy < 13; cy++) for (let cx = 0; cx < 40; cx++) {
-        const v = S[cy * 40 + cx]; if (v >= S0 && v < S0 + SN) cols.add(cx * 4 + ((v - S0) & 3)); }
+        const v = S[cy * 40 + cx]; if (v >= S0 && v < S0 + SN) { cols.add(cx * 4 + ((v - S0) & 3)); seamCells.push([cx, cy, (v - S0) & 3]); } }
+      bndC = bnd;
       seams = [...cols].map(x => bnd.reduce((m, b) => Math.min(m, Math.abs(x - b)), 99));
     }
-    res.push({ level: LV, px: p.px, py: p.py, pa, acc: 1 - bad / (NLOG * ROWS), bad, worst, glitch, seams,
+    res.push({ level: LV, px: p.px, py: p.py, pa, acc: 1 - bad / (NLOG * ROWS), bad, worst, glitch, seams, seamCells: OUT ? seamCells : undefined, bndC: OUT ? bndC : undefined,
       drawn, truth: tcol, mask: OUT ? [...mask] : undefined });
   }
   // Kill THIS level's VICE now. Closing the monitor only lets it run on, free, at warp; launch() kills
@@ -258,6 +259,10 @@ if (OUT) {
       for (let yy = 0; yy < S; yy++) for (let xx = 0; xx < 2 * S; xx++) {
         const o = ((y * S + yy) * w + c * 2 * S + xx) * 3; rgb[o] = col[0]; rgb[o + 1] = col[1]; rgb[o + 2] = col[2]; }
     }
+    // the panel lines: the drawn seam glyphs (green, in their own cells and sub-column) and the true boundaries (orange ticks along the top)
+    for (const [cx, cy, sub] of r.seamCells ?? []) for (let ry = 0; ry < 8; ry++) { const y = cy * 8 + ry - ROW0; if (y < 0 || y >= ROWS) continue;
+      for (let yy = 0; yy < S; yy++) for (let xx = 0; xx < 2 * S; xx++) { const o = ((y * S + yy) * w + (cx * 4 + sub) * 2 * S + xx) * 3; rgb[o] = 20; rgb[o + 1] = 170; rgb[o + 2] = 60; } }
+    for (const b of r.bndC ?? []) { const x = Math.round((b + 0.5) * 2 * S); for (let y = 0; y < 5 * S; y++) for (let xx = -1; xx <= 0; xx++) { const o = (y * w + x + xx) * 3; if (x + xx >= 0 && x + xx < w) { rgb[o] = 230; rgb[o + 1] = 140; rgb[o + 2] = 0; } } }
     writeFileSync(join(OUT, `worst-${i + 1}-L${r.level}-${hex(r.px)}-${hex(r.py)}-${hex(r.pa)}.png`), png(w, h, rgb));
   });
   writeFileSync(join(OUT, 'shots.json'), JSON.stringify(all.map(({ mask, ...r }) => r)));

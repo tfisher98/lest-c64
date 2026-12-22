@@ -4315,6 +4315,16 @@ const s2At = [...Array(256)].map((_, i) => Math.round(Math.atan(2 ** (-i / S2S))
 // of a unit (0.4 of a column) off on that one bearing.
 const S2U = 2048, S2B = 256, S2Q8 = 2 * S2Q;   // eighths a turn, the index's bias, the half-FOV in eighths
 const s2At8 = s2At.map((_, i) => Math.min(255, Math.round(Math.atan(2 ** (-i / S2S)) / (2 * Math.PI) * S2U)));
+// SEAMLOG512 (2026-12-22): the bearing's angle from the lookup's own fold. R(v) = 512 e + 2 ix + f[ix] (the leading one's place e, the 8 bits under it ix, f = hLfyT's
+// log2(1 + u) - u: the height lookup's log, 1/512 octave), lambda = R(|L|) - R(D), t = atan(2^-|lambda|) in whole eighths from a 1/32-octave table with a chord,
+//   t = s2Tab[k] - s2Drop[dI q]   k = |lambda| >> 4, q = |lambda| & 15, dI = s2Tab[k] - s2Tab[k + 1]  (s2Di holds 16 dI)
+// replacing the 7-bit mantissa's 1/64-octave log and its 256-entry atan page; the hold (SEAMHYST) goes too: build/seamsim.mjs, 120 paths: as built 20950 seam jumps and
+// 802 reversals, this chain without the hold 2328 and 672 (the as-built chain without the hold: 4916 and 1592).
+const S2TAB = [...Array(129)].map((_, k) => Math.min(255, Math.round(Math.atan(2 ** (-k / 32)) / (2 * Math.PI) * S2U)));
+const S2DI = [...Array(128)].map((_, k) => (S2TAB[k] - S2TAB[k + 1]) << 4);
+const S2E2 = [...Array(25)].map((_, h) => h < 1 ? 0 : 2 * (8 + Math.floor(Math.log2(h))));   // 2 e for a high byte h >= 1: the high byte of 512 e
+const S2DROP = [...Array(80)].map((_, i) => Math.round((i >> 4) * (i & 15) / 16));
+if (Math.max(...S2DI) > 64) throw new Error('SEAMLOG512: a step drops more than 4 eighths');
 // s2C8D: an eighth-unit bearing's offset o from the view (0..${S2Q8}, right of centre) -> its column,
 // rounded. s2F8D: which side of that rounded column the exact one lies, $ff left, $01 right, 0 on it --
 // the hold needs it: the band (exact - 1, exact + 1) is the column c plus c - 1 or c + 1 on that side.
@@ -4443,7 +4453,11 @@ ${SEAMPW ? `        sta shD
         bne s2Dz
         jmp ssDn                ; ON the plane: the face is edge-on, and no line can be placed
 s2Dz:
-${s2Log('s2D', 'sbL', 'sbH', 's2LDL', 's2LDH')}
+        jsr s2R                 ; R(D): saL/saH
+        lda saL
+        sta s2LDL
+        lda saH
+        sta s2LDH
         lda #$00                ; s2BR = that bearing less the view's (s2V, eighths), plus 256: the
         sec                     ;   column tables' index for the bearing is that + 256, so the solve
         sbc s2VL                ;   need not add it
@@ -4533,7 +4547,7 @@ const SEAMPW = +(process.env.SEAMPW ?? 4);
 if (SEAMPW && SEAMPW < 3) throw new Error(`SEAMPW=${SEAMPW}: 4K/n must fit a byte, so n >= 3`);
 const PW4C = SEAMPW ? Math.round(4 * NLOG / (FOV / 256 * 2 * Math.PI) / SEAMPW) : 0;
 if (SEAMPW !== 4) DIAG.push(`SEAMPW=${SEAMPW}`);
-const HYSN = 12;                        // band slots. Overflow just skips the band for the extras,
+const HYSN = 8;                        // band slots. Overflow just skips the band for the extras,
                                         // which is last frame's behaviour, so it degrades quietly.
 // CVXSEAM (now simply how it works): a run end gets its seam whether the corner is concave or convex.
 // They were dropped from convex ends because the silhouette there already steps 20+ rows so
@@ -6345,7 +6359,7 @@ Object.assign(RUNTIME_BUFS, {
   // The seam-stability and seam-edge scratch, declared so their two pages stop being written off
   // whole. Between them they are 63 bytes; they were holding down 512.
   ssPU: 1, ssPUL: 1, ssKLo: 1, ssKHi: 1,
-  shD: 2, smLo: 1, smHi: 1, sHyP: 12, sHyC: 12, sHyPN: 1, sHyN: 1,
+  shD: 2, smLo: 1, smHi: 1, sHyP: 8, sHyD: 8, sHyC: 8, sHyCD: 8, sHyPN: 1, sHyN: 1,
   // The per-column and per-char-column tables. Each was reserved as a whole page for want of a
   // declared length; these are their real extents, and they are what the indexing already
   // assumes -- bndT by span index (< NBND), faceIdT/remLoT by logical column, the six caches by
@@ -11386,10 +11400,12 @@ smHi    = $915b
 ; No seam identity is needed or wanted here -- run ids renumber every frame -- so the match is
 ; pure proximity, which is exactly what the band means.
 ; (Hand-placed in a gap below the old holeSeeT before compaction; it rehomes them like every RAM equate.)
-sHyP    = $915d                 ; 12 columns
-sHyC    = $9169                 ; 12 columns
-sHyPN   = $9175
-sHyN    = $9176
+sHyP    = $915d                 ; ${HYSN} columns: last frame's placed panel lines, and each one's DIRECTION (sHyD: $ff left, 0, $01 right)
+sHyD    = $9165
+sHyC    = $916d                 ; ...and this frame's, being collected (sHyCD their directions)
+sHyCD   = $9175
+sHyPN   = $917d
+sHyN    = $917e
 plo     = $9a                   ; mul8's and sideMul24's low byte (the high byte comes back in A)
 phi     = $9b                   ; a caller's copy of that high byte, where it needs one later
 cx0     = $82                   ; collision box corners, in map cells
@@ -12438,14 +12454,23 @@ ${NORAY ? '        jmp subDn' : ''}
 ${[...Array(NCELL)].map((_, i) => `        sta cstepT+${i}`).join('\n')}${SEAMS ? `
         lda #${hx(SOLID)}       ; and every wall column back to a plain fill
 ${[...Array(NCELL)].map((_, i) => `        sta seamT+${i}`).join('\n')}${SEAMDBG ? '\n        pha\n        lda #$00\n        sta sdbgN\n        pla' : ''}
-        ldx sHyN                ; roll the band forward one frame: only the sHyN lines placed last
+${SEAMLOG ? `        ldx sHyN                ; roll the guard's lines forward one frame: columns and directions
+        stx sHyPN
+        beq sHyCd
+sHyCp:  lda sHyC-1,x
+        sta sHyP-1,x
+        lda sHyCD-1,x
+        sta sHyD-1,x
+        dex
+        bne sHyCp
+sHyCd:  stx sHyN                ; X = 0 both ways here` : `        ldx sHyN                ; roll the band forward one frame: only the sHyN lines placed last
         stx sHyPN               ;   frame (ssHyL reads sHyP below sHyPN and nothing else does, so
         beq sHyCd               ;   the rest were never worth copying: 2026-12-11, it copied all
 sHyCp:  lda sHyC-1,x            ;   ${HYSN}, ~165 cycles a frame for the usual 0-2). A is dead here --
         sta sHyP-1,x            ;   the profile tick and the "lda py+1" below both reload it.
         dex
         bne sHyCp
-sHyCd:  stx sHyN                ; X = 0 both ways here` : ''}
+sHyCd:  stx sHyN                ; X = 0 both ways here`}` : ''}
 ${PROFILE && !PROFILE1 ? '        jsr pfT1              ; per-frame table clears\n' : ''}        ldx py+1                ; the DDA's starting cell, once for the whole frame
         lda rowMulT,x           ; row * MAPW (rowMulT: the live level's)
         clc
@@ -15457,28 +15482,31 @@ ${SEAMLOG ? `        ; ---- SEAMLOG: the boundary's bearing, then its column (se
         eor #$ff
         adc s2Nc
 s2Lp:   sty s2S                 ; bit 7: take t from the base, else add it (the stores leave Z
-        stx sbL                 ;   the high byte's, from the sbc or the adc, for the log)
-${s2LogA('s2L', 'sbL', 'saH', `        ldx s2BRH               ; L = 0: straight out along the normal, t = 0 (A is)
-        jmp s2Td`)}
-        sec                     ; lambda = log|L| - log D (the log's low byte is in A)
+        stx sbL                 ;   the high byte's, from the sbc or the adc)
+        sta sbH                 ; |L|, 8.8
+        bne s2Lg
+        txa
+        bne s2Lg
+        ldx s2BRH               ; L = 0: straight out along the normal, t = 0 (A is)
+        jmp s2Td
+s2Lg:   jsr s2R                 ; R(|L|) = 512 e + 2 ix + f[ix]: saL/saH
+        sec                     ; lambda = R(|L|) - R(D), signed, in 1/512 octave
+        lda saL
         sbc s2LDL
-        tay                     ; Y: lambda's low byte
+        sta saL
         lda saH
         sbc s2LDH
         sta saH
-        bpl s2Ge
+        bpl s2Ge                ; |L| >= D
         ldx s2BRH               ; |L| < D: t(-lambda), on the normal's bearing
-        tya
-        eor #$ff
-        clc
-        adc #$01
-        tay
-        lda saH
-        eor #$ff
-        adc #$00
-        sta saH                 ; (Z: the high byte's)
-        bne s2Hv0               ; |lambda| >= 256: off the page
-s2Tb:   lda s2At,y              ; t
+        lda #$00
+        sec
+        sbc saL
+        sta saL
+        lda #$00
+        sbc saH
+        sta saH
+        jmp s2Tk
 s2Td:   bit s2S                 ; w = the base (X : s2BRL, which carries the column tables' +256) +/- t
         bmi s2Sb
         clc
@@ -15501,8 +15529,7 @@ s2Bg:   and #$07                ; on the screen: w (mod 2048) within ${S2Q8} eig
         bcs s2Of
         lda s2C8D,y             ; the target is the column itself (ssFH is it under SEAMLOG; seamOne's
         sta ssFH                ;   is the column below a fraction, plo)
-        lda s2F8D,y             ; ...and which side of it the exact column is, for the hold below
-        jmp s2Bs
+        jmp s2Dn
 s2BL:   cpy #${256 - S2Q8}             ; |o| = 256 - Y, at most ${S2Q8} (and never 0: Y >= ${256 - S2Q8} here)
         bcc s2Of
         tya
@@ -15513,10 +15540,6 @@ s2BL:   cpy #${256 - S2Q8}             ; |o| = 256 - Y, at most ${S2Q8} (and nev
         sec
         sbc s2C8D,y
         sta ssFH
-        lda #$00                ; ...on the other side: $ff <-> $01, 0 stays
-        sec
-        sbc s2F8D,y
-s2Bs:   sta s2Fs
         jmp s2Dn
 s2Ge:   ldx s2BRH               ; |L| >= D: 90 degrees - t(lambda) -- so the base a quarter turn
         lda s2S                 ;   round, the way A would have gone, and t the other way
@@ -15529,28 +15552,43 @@ s2Ge:   ldx s2BRH               ; |L| >= D: 90 degrees - t(lambda) -- so the bas
         dex
 s2Gp:   inx
         inx
+s2Tk:   stx sbH                 ; t(|lambda| = saH:saL): the base's high byte parked (|L| is dead)
+        ldy #$00                ; n: octaves off the page
         lda saH
-        beq s2Tb
-s2Hv0:  stx sbH                 ; off the page: Y how many times t is halved (X the base's, kept)
-        sty saL
-        ldy #$00
-s2Hv:   iny                     ; an octave nearer the page, and t halves (atan r = r, this far out)
+s2Ch:   cmp #$08
+        bcc s2Cn                ; k = |lambda| >> 4 under 128: on the page
+        iny                     ; an octave nearer the page (32 steps), and t halves (atan r = r, this far out)
         cpy #$08
         bcs s2T0                ; 8 octaves on: t under an eighth unit, 0
         sec
+        sbc #$02
+        bcs s2Ch                ; always
+s2Cn:   sty sbL
+        asl
+        asl
+        asl
+        asl
+        sta saH                 ; k's high nibble
         lda saL
-        sbc #${S2S}
-        sta saL
-        lda saH
-        sbc #$00
-        sta saH
-        bne s2Hv
-        ldx saL
-        lda s2At,x
-s2Sh:   lsr
+        lsr
+        lsr
+        lsr
+        lsr
+        ora saH
+        tay                     ; Y = k
+        lda saL
+        and #$0f                ; q: how far into the step, in sixteenths
+        ora s2Di,y              ; + 16 dI: the chord's row
+        tax
+        lda s2Tab,y             ; t at k
+        sec
+        sbc s2Drop,x            ; - dI q / 16, rounded
+        ldy sbL
+        beq s2Cz
+s2Cs:   lsr
         dey
-        bne s2Sh
-        ldx sbH
+        bne s2Cs
+s2Cz:   ldx sbH
         jmp s2Td
 s2T0:   ldx sbH
         lda #$00
@@ -15649,7 +15687,49 @@ ssOff:  tax                     ; offset = (t * width) >> 8
         adc spanL               ;   what the band has to be measured against -- rounding is the
                                 ;   step it exists to override, so it cannot come first.
         sta ssFH
-`}        ; ---- hold last frame's line while the solve stays within one column of it ----
+`}${SEAMLOG ? `        ; ---- the REVERSAL GUARD (SEAMLOG512): a line that stepped back the way it came stays where it was ----
+        ; The chain is precise, so no band hold (it made a line sit and then jump two columns: seam jumps 2,328 -> 18,486 in build/seamsim.mjs). What a hold bought was the walking test's
+        ; backsteps (a line moving against its true motion, build/seammodel.mjs: 1.3 -> 0.8 with the band, 0.6 with this): so only THAT is held. Last frame's lines within one column of the
+        ; target are the same line (the four-column rule keeps two apart); it carries its direction; a one-column step against that direction is not taken.
+        lda #$00
+        sta s2Fs                ; this line's direction: none yet
+        ldx sHyPN
+        beq ssHyR               ; nothing placed last frame
+        dex
+ssHyL:  lda sHyP,x
+        sec
+        sbc ssFH                ; p - c
+        beq ssHyS
+        cmp #$01
+        beq ssHyM               ; p = c + 1: the step is to the left
+        cmp #$ff
+        beq ssHyP               ; p = c - 1: the step is to the right
+        dex
+        bpl ssHyL
+ssHyR:  lda ssFH
+        jmp ssHyD
+ssHyS:  lda sHyD,x              ; the same column: the direction carries over
+        sta s2Fs
+        jmp ssHyR
+ssHyM:  lda sHyD,x
+        cmp #$01
+        bne ssHyMl              ; it was not going right: stepping left is no reversal
+        sta s2Fs                ; going right and asked to go left: stays
+        lda sHyP,x
+        jmp ssHyD
+ssHyMl: lda #$ff
+        sta s2Fs
+        bne ssHyR               ; always
+ssHyP:  lda sHyD,x
+        cmp #$ff
+        bne ssHyPl
+        sta s2Fs
+        lda sHyP,x
+        jmp ssHyD
+ssHyPl: lda #$01
+        sta s2Fs
+        bne ssHyR               ; always
+` : `        ; ---- hold last frame's line while the solve stays within one column of it ----
         ; The target is FH + plo/256, so a previous line at c is inside the open band (FH-1, FH+1)
         ; exactly when c - FH is 0 or 1: at c = FH the gap is plo/256 < 1, at c = FH+1 it is
         ; 1 - plo/256 < 1, and at c = FH-1 it is 1 + plo/256, which is not. So the whole test is
@@ -15675,7 +15755,7 @@ ssHyR:  ${SEAMLOG ? `lda ssFH                ; nothing to hold: SEAMLOG's target
         adc #$00`}
         jmp ssHyD
 ssHyH:  lda sHyP,x              ; inside the band -- last frame's answer stands
-ssHyD:  cmp #${NLOG}
+`}ssHyD:  cmp #${NLOG}
         bcs ssOne               ; ---- off screen: REACHABLE, and the only thing stopping a write
                                 ; past seamT (40 bytes, indexed col>>2). It used to be unreachable
                                 ; -- the column was interpolated between spanL and spanR, both
@@ -15795,13 +15875,21 @@ ssDx:
         and #$03
         ora #${hx(SEAM0)}
         sta seamT,x
-        ldx sHyN                ; only lines that SURVIVED every test become band centres:
+${SEAMLOG ? `        ldx sHyN                ; only lines that SURVIVED every test are remembered (column and direction): a rejected one is not on screen
+        cpx #${HYSN}
+        bcs ssOne
+        lda ssCol
+        sta sHyC,x
+        lda s2Fs
+        sta sHyCD,x
+        inc sHyN
+` : `        ldx sHyN                ; only lines that SURVIVED every test become band centres:
         cpx #${HYSN}            ;   a rejected one is not on screen to be held still
         bcs ssOne
         lda ssCol
         sta sHyC,x
         inc sHyN
-ssOne:                          ; (seamOne, in line: its one exit falls into the walk)
+`}ssOne:                          ; (seamOne, in line: its one exit falls into the walk)
         dec ssN
         beq ssDn
 ssStp:  inc ssK                 ; SELF-MODIFIED: inc or dec, k toward the far end, as the setup
@@ -15823,6 +15911,58 @@ ssDn:   rts
 ; looked exhausted and the pre-test never fired.
 
 ${SEAMLOG ? `
+; ---- s2R: R(v) = 512 e + 2 ix + f[ix] for the 8.8 magnitude sbH:sbL (non-zero) -> saH:saL ----
+; The height lookup's fold (castRay): e the leading one's place, ix the 8 bits under it, 2 ix + f[ix] the log's fraction in 1/512 octave, hLfyT[ix] + bit 2 of ix
+; being f + 2 (ix & 7) and 16 (ix >> 3) the rest of 2 ix. Only differences of these are used, so the lookup's constant is never added. Clobbers A, X, Y, sbH.
+s2R:    lda sbH
+        bne s2Rh
+        lda sbL                 ; under one cell: shift left until the leading one falls out
+        ldx #$07
+s2Rn:   asl
+        bcs s2Rf
+        dex
+        bpl s2Rn
+s2Rf:   sta saL                 ; ix, left-justified, and X = e
+        txa
+        asl                     ; 2 e: the high byte of 512 e
+        sta sbH
+        lda saL
+        jmp s2Rc
+s2Rh:   tax                     ; one cell or more: 2 e, e = 8 + log2 of the high byte
+        lda s2E2T,x
+        sta sbH
+        lda sbL
+        cpx #$02
+        bcc s2Rc                ; 1: ix = the low byte
+        cpx #$04
+        bcc s2R1
+        cpx #$08
+        bcc s2R2
+        cpx #$10
+        bcc s2R3
+        lsr
+s2R3:   lsr
+s2R2:   lsr
+s2R1:   lsr
+        ora hxIxBT,x            ; + the zone's bits above the kept ones
+s2Rc:   tay                     ; Y = ix
+        and #$f8
+        asl                     ; 16 (ix >> 3), the low byte; C = its ninth bit
+        sta saL
+        lda sbH
+        adc #$00                ; 2 e + that bit: the high byte
+        sta saH
+        tya
+        and #$04
+        cmp #$04                ; C = bit 2 of ix (hLfyT took it away)
+        lda hLfyT,y
+        adc saL
+        sta saL
+        bcc s2Rd
+        inc saH
+s2Rd:   rts
+        !fill 17,$ea             ; (layout: the vanishing-point chain below must stay on one page)
+
 ; ---- cuRow: the row whose rowMulT is A -> A (seamSpan's end cells along an x-plane wall) ----
 ; Stepped from the player's row (cell ids are bytes, so MAPW need not be a power of two). It stops
 ; at the first row past, whatever happens (bcs, not bne), and at row 0 going down: no hang on a
@@ -25422,10 +25562,11 @@ hpRD:   !byte 0,255,6,5,4,3,2,1,0                    ; 6 - r, as a byte: the lef
 hpPA:   !byte <hpQa,<hpCa1,<hpCa2,<hpCa3,<hpCa4,<hpCa5,<hpCa6,<hpCa7   ; f = 0..7: where the chain of n + 1 stores is entered
 hpPD:   !byte <hpQd,<hpCd1,<hpCd2,<hpCd3,<hpCd4,<hpCd5,<hpCd6,<hpCd7
 vpT:    ${chunk(VPTAB, 32).trim()}
-` : ''}${SEAMLOG ? `s2At:   ${chunk(s2At8, 32).trim()}
+` : ''}${SEAMLOG ? `s2Tab:  ${chunk(S2TAB.slice(0, 128), 32).trim()}
+s2Di:   ${chunk(S2DI, 32).trim()}
+s2Drop: ${chunk(S2DROP, 32).trim()}
+s2E2T:  ${chunk(S2E2, 32).trim()}
 s2C8D:  ${chunk(s2C8, 32).trim()}
-s2F8D:  ${chunk(s2F8, 32).trim()}
-s2LgM:  ${chunk(S2SH ? s2LgM.map(v => 4 * v) : s2LgM, 32).trim()}
 ${S2SH ? '' : `s2EL:   !byte ${s2E.map(v => v & 255).join(',')}
 s2EH:   !byte ${s2E.map(v => v >> 8).join(',')}
 `}s2PL:   !byte 0                 ; SEAMLOG's per-span state (see the setup in front of ssLp)
