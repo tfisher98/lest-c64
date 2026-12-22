@@ -476,7 +476,8 @@ for (let pass = 0; pass < 6 && !settled; pass++) {
   const orgAt = new Set(orgLines.map(o => o.i));
   const head = ln => { const h = bareHead(ln); return orgAt.has(h - 1) ? h - 1 : h; };
   const org4 = new Map();                       // source line -> address to emit there
-  for (const b of runs) org4.set(head(b.fromLn), b.to);
+  const runK = new Map();                       // ...and which run it heads: tagged on the line (@runK), so a pass that overlaps can still be measured by source line
+  for (const [k, b] of runs.entries()) { org4.set(head(b.fromLn), b.to); runK.set(head(b.fromLn), k); }
   const out4 = [...lines];
   for (const o of orgLines) if (!org4.has(o.i))  // an origin that no longer heads a run
     out4[o.i] = `; [origin folded into the run above by compact.mjs]`;
@@ -484,8 +485,8 @@ for (let pass = 0; pass < 6 && !settled; pass++) {
   for (const [ln, at] of ins4) {
     const hex = `* = $${at.toString(16).padStart(4, '0')}`;
     const o = orgLines.find(x => x.i === ln);
-    if (o) out4[ln] = out4[ln].replace(/\* *= *\$[0-9a-fA-F]+/, () => hex);   // a function: see step 6
-    else out4.splice(ln, 0, `        ${hex}`);  // a run that starts at an aligned table
+    if (o) out4[ln] = out4[ln].replace(/\* *= *\$[0-9a-fA-F]+/, () => hex) + ` ; @run${runK.get(ln)}`;   // a function: see step 6
+    else out4.splice(ln, 0, `        ${hex} ; @run${runK.get(ln)}`);  // a run that starts at an aligned table
   }
   // ANCHOR THE IMAGE AT $0801. When the first code run is padded (a hot loop in it), nothing was
   // emitted below it: the program started late, that RAM was not part of it -- so it held whatever
@@ -496,14 +497,26 @@ for (let pass = 0; pass < 6 && !settled; pass++) {
   if (first > ORG) out4.unshift(`        * = $${ORG.toString(16).padStart(4, '0')}`, `        !byte 0                 ; compact.mjs: anchors the image at ORG (the hot-loop pad above it is a hole)`);
   lines2 = out4;
   writeFileSync(OUT, lines2.join('\n'));
-  try { out = assemble(lines2.join('\n')); }
+  // An overlap is not fatal yet: a pass whose runs came out a different size than the plan assumed (an out-of-range branch the assembler promoted to a
+  // branch-over-jmp, 3 bytes, because a hot-loop pad moved a target away) can run into the run placed right after it. That is what the next pass is for -- it
+  // plans from the sizes this one measures -- so the assembly tolerates the overlap, the run sizes are read off by SOURCE LINE (addresses mean nothing
+  // where runs overlap), and only an overlap that survives to the settled layout is an error (below the loop).
+  try { out = assemble(lines2.join('\n'), { tolerateOverlap: true }); }
   catch (e) { console.error('compact build FAILED to assemble: ' + e.message); process.exit(1); }
 
   // ---- re-measure: what did each run actually become, where it was put? ----
   // Emission order is source order is run order, so walking the listing and stepping to the next
   // run each time an address matches its assigned base attributes every byte to its own run.
   let i = -1; const got = runs.map(() => 0);
-  for (const e of out.listing) {
+  if (out.overlaps.length) {
+    const startLn = []; lines2.forEach((l, j) => { const m = /@run([0-9]+) *$/.exec(l); if (m) startLn[+m[1]] = j + 1; });
+    console.log(`  pass ${pass + 1}: ${out.overlaps.length} byte(s) overlap (first at $${out.overlaps[0].toString(16)}): a run grew past the next; measured by source line, planned again`);
+    for (const e of out.listing) {
+      if (!e.len) continue;
+      let k = -1; for (let j = 0; j < runs.length; j++) { if (startLn[j] === undefined) continue; if (e.ln >= startLn[j]) k = j; else break; }
+      if (k >= 0) got[k] += e.len;
+    }
+  } else for (const e of out.listing) {
     if (!e.len) continue;
     if (i + 1 < runs.length && e.at === runs[i + 1].to) i++;
     if (i >= 0) got[i] += e.len;
@@ -571,6 +584,36 @@ for (let pass = 0; pass < 6 && !settled; pass++) {
   if (!settled) runs.forEach((b, k) => { b.len = got[k]; });
 }
 if (!settled) { console.error('compact: run sizes never settled after 6 passes'); process.exit(1); }
+// ---- WARN: branches the assembler had to promote ----
+// A branch that cannot reach its target is rewritten as the INVERSE branch over a jmp: 5 bytes instead of 2, and when the original was taken, 5 cycles instead of 3
+// (the inverse is not taken, 2, plus the jmp, 3). The assembler does it silently, so say so here, where the hot loops are known: a promotion INSIDE one, and one on a
+// line that says "always" (a branch written to save a byte over a jmp: promoted, it costs 2 bytes and 2 cycles MORE than the jmp it was avoiding).
+{
+  const ext = [];
+  for (const name of HOTLOOPS) {
+    if (name.includes('..')) { const [a, b] = name.split('..'); if (out.labels[a] !== undefined && out.labels[b] !== undefined) ext.push([name, out.labels[a], out.labels[b]]); continue; }
+    const s = out.labels[name]; if (s === undefined) continue;
+    const back = new RegExp(`^\\s*(b(cc|cs|eq|ne|mi|pl|vc|vs)|jmp)\\s+${name}\\b`, 'i');
+    let e = -1; for (const x of out.listing) if (x.len && x.at > s && x.at < s + 256 && back.test(lines2[x.ln - 1] ?? '')) e = Math.max(e, x.at + x.len);
+    if (e > 0) ext.push([name, s, e]);
+  }
+  // A branch whose offset byte is PATCHED at run time (sta label+1: slBr's computed branch) must never be promoted: the byte at +1 would be the inverse branch's offset, and the
+  // patch would rewrite it. That is an error, not a warning.
+  const patched = new Set();
+  for (const l of lines2) { const m = /^[ ]*(?:[A-Za-z_][A-Za-z0-9_]*:)?[ ]*(?:sta|stx|sty|inc|dec|asl|lsr|rol|ror)[ ]+([A-Za-z_][A-Za-z0-9_]*)[ ]*[+][ ]*1(?![0-9])/i.exec(l); if (m) patched.add(m[1]); }
+  let nHot = 0, nAlw = 0;
+  for (const p of out.promotions) {
+    const lab = (/^([A-Za-z_][A-Za-z0-9_]*):/.exec(lines2[p.ln - 1] ?? '') ?? /^([A-Za-z_][A-Za-z0-9_]*):[ ]*(?:;.*)?$/.exec(lines2[p.ln - 2] ?? ''))?.[1];
+    if (lab && patched.has(lab)) { console.error(`compact build FAILED: ${p.mnem} ${p.operand} at $${p.at.toString(16)} (label ${lab}) is patched at run time (${lab}+1) and was promoted to branch + jmp: its offset byte is no longer the offset`); process.exit(1); }
+    const text = (lines2[p.ln - 1] ?? '').trim(), hot = ext.find(([, s, e]) => p.at >= s && p.at < e), alw = /always/i.test(text);
+    if (hot) nHot++;
+    if (alw) nAlw++;
+    if (hot || alw) console.log(`  WARNING: ${p.mnem} ${p.operand} at $${p.at.toString(16)} was promoted to branch + jmp (out of range: +3 bytes, +2 cycles when taken)` +
+      (hot ? ` inside the hot loop ${hot[0]}` : '') + (alw ? ' and its source line says "always" (a plain jmp is 3 bytes and 3 cycles)' : '') + `\n      ${text.slice(0, 110)}`);
+  }
+  console.log(`  promoted branches: ${out.promotions.length} (+${3 * out.promotions.length} bytes); ${nHot} in a hot loop, ${nAlw} marked "always"`);
+}
+if (out.overlaps.length) { console.error(`compact build FAILED to assemble: OVERLAPPING OUTPUT at $${out.overlaps[0].toString(16)} in the settled layout (${out.overlaps.length} bytes): two runs claim the same byte`); process.exit(1); }
 const K = n => (n / 1024).toFixed(1) + 'K';
 const codeB = runs.filter(b => b.isCode).reduce((n, b) => n + b.len, 0);
 const dataB = runs.filter(b => !b.isCode).reduce((n, b) => n + b.len, 0);

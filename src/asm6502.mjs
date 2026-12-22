@@ -261,6 +261,8 @@ export function assemble(source, opts = {}) {
   const wrote = new Uint8Array(SPAN);   // 1 = a byte was emitted here
   const listing = [];
   const holes = [];         // [lo, hi) ranges the image pads rather than fills -- see the org case
+  const promotions = [];    // every out-of-range branch rewritten as an inverse branch over a jmp: { at, ln, mnem, operand } (the caller decides what to say about them)
+  const overlaps = [];      // opts.tolerateOverlap: the addresses two statements claimed (compact.mjs re-plans on them; without the option the first is an error)
   let cur = org, hiWater = org;
   // A listing entry's `bytes` are ITS OWN bytes, mem[at, at+len). They were `out.slice(from)`, a copy
   // from the statement to the HIGH-WATER mark: once the compacted image's tables (emitted near $c000)
@@ -272,9 +274,12 @@ export function assemble(source, opts = {}) {
   const own = (at) => Array.from(mem.subarray(at, cur));
   const put = (addr, v) => {
     if (addr < org || addr >= SPAN) throw new Error(`emit at $${addr.toString(16)} is outside the image`);
-    if (wrote[addr]) throw new Error(`OVERLAPPING OUTPUT at $${addr.toString(16)}: two things claim ` +
-      `this byte. With address-indexed output an origin may move backward into free space, so this ` +
-      `is the check that catches a collision -- it is per byte, not per origin.`);
+    if (wrote[addr]) {
+      if (!opts.tolerateOverlap) throw new Error(`OVERLAPPING OUTPUT at $${addr.toString(16)}: two things claim ` +
+        `this byte. With address-indexed output an origin may move backward into free space, so this ` +
+        `is the check that catches a collision -- it is per byte, not per origin.`);
+      overlaps.push(addr);
+    }
     mem[addr] = v & 0xFF; wrote[addr] = 1;
     if (addr >= hiWater) hiWater = addr + 1;
   };
@@ -321,6 +326,7 @@ export function assemble(source, opts = {}) {
       emit(0x4C);                          // JMP abs
       emit(target & 0xFF); emit((target >> 8) & 0xFF);
       listing.push({ at: s.at, ln: s.ln, len: cur - s.at, bytes: own(s.at), src: `${s.mnem} ${s.operand} ;far` });
+      promotions.push({ at: s.at, ln: s.ln, mnem: s.mnem, operand: s.operand });
       continue;
     }
     const op = OPCODES[s.mnem][s.mode];
@@ -355,7 +361,7 @@ export function assemble(source, opts = {}) {
   const prg = new Uint8Array(bytes.length + 2);
   prg[0] = org & 0xFF; prg[1] = (org >> 8) & 0xFF;
   prg.set(bytes, 2);
-  return { prg, bytes, org, end: org + bytes.length, labels: symbols, listing, holes };
+  return { prg, bytes, org, end: org + bytes.length, labels: symbols, listing, holes, overlaps, promotions };
 }
 
 // Small CLI: node src/asm6502.mjs in.asm out.prg
