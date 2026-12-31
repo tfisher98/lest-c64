@@ -23,6 +23,7 @@ assembles once (or twice, with load/run segments), and compares the result with 
 | `classify.mjs` | `classifyVariables(vars, sources)`: per variable, how the code names it -- refs, instructions that would shrink in zero page (`zpsave`), indexed, `#<` / `#>` taken, offsets -- and a verdict FIXED / PAGE / ALIGN / MOVE |
 | `zp-promote.mjs` | `promoteZeroPage(mods, rows, zp, opts)`: moves uninitialised (BSS) variables into a zero-page pool, ranked by instructions shortened per byte; returns the generated module (the equates, and a `zpinit` that clears them) and hooks the start-up routine that clears the BSS |
 | `loadcopy.mjs` | `loadcopyModule(loadSegs, opts)`: the `copyimg` start-up routine for segments stored in one place and run from another (ld65's `load = X, run = Y`) |
+| `place.mjs` | `planPlacement({ pieces, regions, slack })`: best-fit-decreasing placement of code pieces (a module's chunk, or one `.proc` of it) into regions under per-piece `allow` constraints; `applyPlacement(mods, assign)` moves the lines into the region segments; `procBlocks(lines)` finds the `name:	; .proc name` .. `; .endproc` blocks. The caller's knowledge is the constraint (vicdoom: code that never runs while the KERNAL ROM is mapped may live under it) |
 
 ## Using it (the order that matters)
 

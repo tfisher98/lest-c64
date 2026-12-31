@@ -4,3 +4,4 @@ export { parseCfg, parseCfgText } from './cfg.mjs';
 export { classifyVariables, summarizeVariables } from './classify.mjs';
 export { promoteZeroPage, groupsOf } from './zp-promote.mjs';
 export { loadcopyModule } from './loadcopy.mjs';
+export { planPlacement, applyPlacement, procBlocks } from './place.mjs';

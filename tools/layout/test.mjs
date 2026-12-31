@@ -1,6 +1,6 @@
 // test.mjs -- the layout library on synthetic modules, no emulator and no build needed.   node tools/layout/test.mjs
 import assert from 'assert';
-import { parseCfgText, classifyVariables, summarizeVariables, promoteZeroPage, groupsOf, loadcopyModule } from './index.mjs';
+import { parseCfgText, classifyVariables, summarizeVariables, promoteZeroPage, groupsOf, loadcopyModule, planPlacement, applyPlacement, procBlocks } from './index.mjs';
 const L = (...t) => t.map((text, i) => ({ text, src: `t:${i}` }));
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log('  ok  ' + name); };
 
@@ -63,5 +63,33 @@ ok('loadcopyModule: a table entry per segment, scratch names configurable', () =
   const m = loadcopyModule([{ name: 'LOWCODE' }, { name: 'HICODE' }], { ptr: ['p1', 'p2'], tmp: ['t1', 't2'] });
   const t = m.chunks.get('INIT').map(l => l.text).join('\n');
   assert.match(t, /^copyimg:/m); assert.match(t, /sta p1\+1/); assert.match(t, /cpx #12/); assert.match(t, /__LOWCODE_LOAD__, __LOWCODE_RUN__/); assert.match(t, />__HICODE_SIZE__, <__HICODE_SIZE__/);
+});
+ok('planPlacement: biggest first into the first region with room, constraints, groups, slack', () => {
+  const pieces = [{ id: 'a:CODE', size: 3000, allow: ['HI', 'LO'] }, { id: 'b:CODE', size: 2000, allow: ['HI'] }, { id: 'c:CODE', size: 900, allow: ['HI', 'LO'] }, { id: 'd:CODE', size: 500, allow: [] },
+    { id: 'e:CODE', size: 700, allow: ['HI'], group: 'ef' }, { id: 'f:CODE', size: 600, allow: ['HI', 'LO'], group: 'ef' }];
+  const r = planPlacement({ pieces, regions: [{ name: 'HI', capacity: 4096 }, { name: 'LO', capacity: 1000 }], slack: 0 });
+  assert.equal(r.assign.get('a:CODE'), 'HI');           // 3000 fits HI (1096 left)
+  assert.equal(r.assign.get('b:CODE'), 'home');         // 2000 allowed in HI only, which no longer has room
+  assert.equal(r.assign.get('c:CODE'), 'HI');           // 900 still fits HI (196 left)
+  assert.equal(r.assign.get('d:CODE'), 'home');         // no region allowed
+  assert.equal(r.assign.get('e:CODE'), 'home'); assert.equal(r.assign.get('f:CODE'), 'home');   // the group (1300, allowed in HI only: the common choice) does not fit what is left of HI
+  assert.equal(r.free.get('HI'), 196); assert.equal(r.used.get('HI'), 3900);
+  const s = planPlacement({ pieces: [{ id: 'x:CODE', size: 1000, allow: ['HI'] }], regions: [{ name: 'HI', capacity: 1010 }], slack: 16 });
+  assert.equal(s.assign.get('x:CODE'), 'home');      // the slack is kept free
+});
+ok('applyPlacement: the chunk moves to the region segment, the home chunk is left empty', () => {
+  const mk = n => ({ name: n, chunks: new Map([['CODE', L('	nop', '	rts')]]), order: ['CODE'] });
+  const mods = [mk('a'), mk('b')];
+  const moved = applyPlacement(mods, new Map([['a:CODE', 'HCODE'], ['b:CODE', 'home']]));
+  assert.equal(moved, 1); assert.equal(mods[0].chunks.get('CODE').length, 0); assert.equal(mods[0].chunks.get('HCODE').length, 2); assert.deepEqual(mods[0].order, ['CODE', 'HCODE']);
+  assert.equal(mods[1].chunks.get('CODE').length, 2);
+});
+ok('procBlocks and applyPlacement on single procedures', () => {
+  const lines = L('; glue', 'f:\t; .proc f', '\tjsr g', '\trts', '; .endproc', 'g:\t; .proc g', '\trts', '; .endproc', 'h: nop');
+  const b = procBlocks(lines); assert.deepEqual(b.map(x => [x.name, x.from, x.to]), [['f', 1, 4], ['g', 5, 7]]);
+  const m = { name: 'm', chunks: new Map([['CODE', lines]]), order: ['CODE'] };
+  assert.equal(applyPlacement([m], new Map([['m:CODE:g', 'HCODE'], ['m:CODE:f', 'home']])), 1);
+  assert.equal(m.chunks.get('CODE').length, 6); assert.equal(m.chunks.get('HCODE').length, 3); assert.match(m.chunks.get('HCODE')[0].text, /^g:/);
+  assert.ok(m.chunks.get('CODE').some(l => /jsr g/.test(l.text)) && !m.chunks.get('CODE').some(l => /^g:/.test(l.text)));
 });
 console.log(`layout library: ${n} tests passed`);
