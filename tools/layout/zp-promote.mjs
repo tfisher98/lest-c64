@@ -8,6 +8,8 @@
 //     zp     { pool: [free zero-page bytes] }   what the engine may hand out (be conservative: see the program's own zero-page map)
 //     opts   { maxSize = 8     largest variable considered
 //              exclude = []    names never promoted
+//              weights = null  { name: cycles a frame saved if the variable is in zero page } from a profile (tools/zpprofile.mjs in the program): the ranking is the weight per byte (the number of
+//                              instruction sites is the tie-break); without it, the sites per byte
 //              bss = 'BSS'     the segment that holds uninitialised variables
 //              zeroPage = 'ZEROPAGE', init = 'INIT'   the segments the generated module's equates and clearing code go in
 //              hook = { module: 'zerobss', marker: ';@zpinit', text: '\tjmp zpinit' }
@@ -37,6 +39,7 @@ export const groupsOf = lines => {
 
 export function promoteZeroPage(mods, rows, zp, opts = {}) {
   const maxSize = opts.maxSize ?? 8, exclude = new Set(opts.exclude ?? []), bss = opts.bss ?? 'BSS', zpSeg = opts.zeroPage ?? 'ZEROPAGE', initSeg = opts.init ?? 'INIT';
+  const weights = opts.weights ?? null;
   const hook = { module: 'zerobss', marker: ';@zpinit', text: '\tjmp zpinit', ...(opts.hook ?? {}) };
   const report = [];
   const byName = new Map(rows.map(r => [r.name, r]));
@@ -51,7 +54,8 @@ export function promoteZeroPage(mods, rows, zp, opts = {}) {
       if (rs.some(r => r.verdict !== 'MOVE' || r.lo || r.hi)) continue;               // a page assumption, or an address taken
       const saves = Math.max(...rs.map(r => r.zpsave));
       if (saves < 1) continue;
-      cands.push({ mod: m.name, chunk, names: g.names, size: g.size, from: g.from, to: g.to, saves, refs: Math.max(...rs.map(r => r.refs)), density: saves / g.size });
+      const weight = weights ? Math.max(...g.names.map(n => weights[n] ?? 0)) : 0;
+      cands.push({ mod: m.name, chunk, names: g.names, size: g.size, from: g.from, to: g.to, saves, weight, refs: Math.max(...rs.map(r => r.refs)), density: (weights ? weight + 0.001 * saves : saves) / g.size });
     }
   }
   cands.sort((a, b) => b.density - a.density || b.saves - a.saves || (a.names[0] < b.names[0] ? -1 : 1));
@@ -63,8 +67,8 @@ export function promoteZeroPage(mods, rows, zp, opts = {}) {
     c.addr = run.next; run.next += c.size; promoted.push(c);
   }
   report.push(`zero page: ${zp.pool.length} pool bytes in ${runs.length} runs; ${promoted.length} variables promoted (${promoted.reduce((s, c) => s + c.size, 0)} bytes), of ${cands.length} candidates`);
-  report.push(`  instructions shortened: ${promoted.reduce((s, c) => s + c.saves, 0)} (one byte and one cycle each)`);
-  for (const c of promoted) report.push(`  ${hx2(c.addr)}  ${c.names.join('/').padEnd(30)} ${String(c.size).padStart(2)} B  ${String(c.saves).padStart(3)} sites`);
+  report.push(`  instructions shortened: ${promoted.reduce((s, c) => s + c.saves, 0)} (one byte and one cycle each)` + (weights ? `; weighted by the profile: ${promoted.reduce((s, c) => s + c.weight, 0).toFixed(0)} cycles a frame saved` : ''));
+  for (const c of promoted) report.push(`  ${hx2(c.addr)}  ${c.names.join('/').padEnd(30)} ${String(c.size).padStart(2)} B  ${String(c.saves).padStart(3)} sites${weights ? `  ${c.weight.toFixed(1).padStart(7)} cycles/frame` : ''}`);
   // remove the groups from their chunks, back to front so the indices stay valid, leaving a comment
   const byChunk = new Map();
   for (const c of promoted) (byChunk.get(c.chunk) ?? byChunk.set(c.chunk, []).get(c.chunk)).push(c);

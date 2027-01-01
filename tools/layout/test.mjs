@@ -54,6 +54,14 @@ ok('promoteZeroPage: ranks by saves per byte, fits the pool, rewrites the chunk,
   // contiguous runs: $1e-$20 is a run of 3, $40 a run of 1: a 2-byte variable cannot go to $40
   for (const c of r.promoted) assert.ok(c.size === 1 || (c.addr >= 0x1e && c.addr + c.size <= 0x21));
 });
+ok('promoteZeroPage: a profile (weights) ranks by cycles saved per byte, not by sites', () => {
+  const pool = [0x1e, 0x1f];      // room for hot (1 byte) or warm (2 bytes), not both
+  const stat = promoteZeroPage(mkMods(), rows, { pool }, {});
+  assert.ok(stat.promoted.map(c => c.names[0]).includes('hot'), 'by sites per byte hot comes first');
+  const r = promoteZeroPage(mkMods(), rows, { pool }, { weights: { warm: 1000, hot: 1 } });
+  assert.deepEqual(r.promoted.map(c => c.names[0]), ['warm']);
+  assert.match(r.report.join('; '), /weighted by the profile/);
+});
 ok('promoteZeroPage: nothing to promote leaves the modules alone and the hook is not required', () => {
   const mods = mkMods(); mods[1].chunks.get('INIT')[2].text = '\trts';
   const r = promoteZeroPage(mods, rows, { pool: [] }, {});
